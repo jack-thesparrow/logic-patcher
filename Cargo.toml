@@ -1,0 +1,17 @@
+[workspace]
+resolver = "2"
+members = ["crates/logic-patcher-core", "crates/logic-patcher-cli", "crates/logic-patcher-fixtures"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.90"
+description = "Binary patcher for .logic Java-serialized student identity files"
+license = "MIT"
+repository = "https://github.com/jack-thesparrow/logic-patcher"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+panic = "abort"
+strip = true
