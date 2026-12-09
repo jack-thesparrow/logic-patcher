@@ -1,8 +1,10 @@
-use crate::args::{Args, ExitCode};
+use crate::args::{Args, ExitCode, Command};
+use crate::extract::run_extract;
 use crate::render::run;
 use clap::{CommandFactory, Parser};
 
 mod args;
+mod extract;
 mod render;
 
 fn main() {
@@ -18,8 +20,8 @@ fn main() {
                                 eprintln!("Invalid shell: use bash, zsh, fish, or powershell");
                                 std::process::exit(1);
                             });
-                        use clap_complete::generate;
-                        generate(shell, &mut Args::command(), "logic-patcher", &mut std::io::stdout());
+                            use clap_complete::generate;
+                            generate(shell, &mut Args::command(), "logic-patcher", &mut std::io::stdout());
                             return;
                         } else {
                             eprintln!("Usage: logic-patcher generate completions <shell>");
@@ -35,6 +37,35 @@ fn main() {
                 }
                 eprintln!("Usage: logic-patcher generate <completions|manpage>");
                 std::process::exit(1);
+            } else if arg == "extract" {
+                // Handle extract subcommand
+                let args = Args::parse();
+                if let Some(Command::Extract {
+                    output,
+                    name,
+                    roll,
+                    interactive,
+                    dry_run,
+                    force: _,
+                    progress: _,
+                }) = args.command
+                {
+                    let config = crate::extract::ExtractConfig {
+                        output_dir: output.unwrap_or_else(|| std::env::current_dir().unwrap().join("logic-patcher-assets")),
+                        name: name.unwrap_or_default(),
+                        roll: roll.unwrap_or_default(),
+                        dry_run,
+                        interactive,
+                    };
+                    let result = run_extract(config);
+                    std::process::exit(match result {
+                        Ok(_) => ExitCode::Success.into(),
+                        Err(e) => {
+                            eprintln!("error: {}", e);
+                            ExitCode::Error.into()
+                        }
+                    });
+                }
             }
         }
     }
@@ -46,7 +77,7 @@ fn main() {
 
     let result = run(&args);
     std::process::exit(match result {
-        Ok(_) => ExitCode::Success,
-        Err(code) => code,
-    } as i32);
+        Ok(_) => ExitCode::Success.into(),
+        Err(code) => code.into(),
+    });
 }

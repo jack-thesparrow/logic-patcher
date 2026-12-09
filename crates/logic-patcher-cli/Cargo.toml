@@ -20,6 +20,7 @@ num_cpus = "1"
 atty = "0.2"
 clap_complete = "4"
 clap_mangen = "0.2"
+include_dir = "0.7"
 
 [[bin]]
 name = "logic-patcher"

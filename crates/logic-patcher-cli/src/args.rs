@@ -9,6 +9,46 @@ pub enum ColorWhen {
 }
 
 #[derive(Debug, Clone, Subcommand)]
+pub enum Command {
+    /// Generate shell completions or man page.
+    #[command(hide = true)]
+    Generate {
+        #[command(subcommand)]
+        cmd: GenerateCmd,
+    },
+    /// Extract bundled assets and patch them with student identity.
+    Extract {
+        /// Output directory (default: logic-patcher-assets in current directory).
+        #[arg(short = 'o', long, value_name = "DIR")]
+        output: Option<PathBuf>,
+
+        /// Student name.
+        #[arg(short = 'n', long, value_name = "NAME")]
+        name: Option<String>,
+
+        /// Roll number.
+        #[arg(short = 'r', long, value_name = "ROLL")]
+        roll: Option<String>,
+
+        /// Run in interactive mode (prompt for name/roll).
+        #[arg(long, short = 'i')]
+        interactive: bool,
+
+        /// Show what would be done without making changes.
+        #[arg(long)]
+        dry_run: bool,
+
+        /// Overwrite output directory if it exists.
+        #[arg(long)]
+        force: bool,
+
+        /// Show progress output.
+        #[arg(long, default_value_t = true)]
+        progress: bool,
+    },
+}
+
+#[derive(Debug, Clone, Subcommand)]
 #[command(hide = true)]
 pub enum GenerateCmd {
     /// Generate shell completions.
@@ -71,12 +111,13 @@ impl From<ExitCode> for i32 {
     logic-patcher --name \"Rahul Tudu\" --roll BT24CS001 --folder ./input
     logic-patcher -n \"Kaia\" -r BT24CS010 -f file1.logic -f file2.logic -o ./out
     logic-patcher --name Test --roll 123 --folder ./data --dry-run --json
-    logic-patcher -n A -r B --files *.logic --jobs 4 --color always"
+    logic-patcher -n A -r B --files *.logic --jobs 4 --color always
+    logic-patcher extract --output ./assets --interactive"
 )]
 #[derive(Clone)]
 pub struct Args {
     #[command(subcommand)]
-    pub generate: Option<GenerateCmd>,
+    pub command: Option<Command>,
 
     /// Student name (required for patching).
     #[arg(short = 'n', long, value_name = "NAME")]
@@ -152,6 +193,33 @@ impl Args {
 
     /// Validate args and return exit code on error.
     pub fn validate(&self) -> Result<(), ExitCode> {
+        // If extract subcommand is used, validate extract-specific args
+        if let Some(ref command) = self.command {
+            match command {
+                Command::Extract {
+                    interactive,
+                    name,
+                    roll,
+                    ..
+                } => {
+                    // If not interactive, name and roll must be provided
+                    if !interactive {
+                        if name.as_deref().map_or(true, |s| s.is_empty()) {
+                            eprintln!("error: --name is required when not in interactive mode");
+                            return Err(ExitCode::Usage);
+                        }
+                        if roll.as_deref().map_or(true, |s| s.is_empty()) {
+                            eprintln!("error: --roll is required when not in interactive mode");
+                            return Err(ExitCode::Usage);
+                        }
+                    }
+                    return Ok(());
+                }
+                Command::Generate { .. } => return Ok(()),
+            }
+        }
+
+        // Main command validation
         if self.name.as_deref().map_or(true, |s| s.is_empty()) {
             eprintln!("error: --name cannot be empty");
             return Err(ExitCode::Usage);
@@ -179,7 +247,7 @@ mod tests {
     #[test]
     fn validate_ok() {
         let args = Args {
-            generate: None,
+            command: None,
             name: Some("Test".into()),
             roll: Some("123".into()),
             folder: Some(".".into()),
@@ -202,7 +270,7 @@ mod tests {
     #[test]
     fn validate_empty_name() {
         let args = Args {
-            generate: None,
+            command: None,
             name: Some("".into()),
             roll: Some("123".into()),
             folder: Some(".".into()),
@@ -225,7 +293,7 @@ mod tests {
     #[test]
     fn validate_no_input() {
         let args = Args {
-            generate: None,
+            command: None,
             name: Some("Test".into()),
             roll: Some("123".into()),
             folder: None,
@@ -248,7 +316,7 @@ mod tests {
     #[test]
     fn recursive_computed() {
         let mut args = Args {
-            generate: None,
+            command: None,
             name: Some("Test".into()),
             roll: Some("123".into()),
             folder: Some(".".into()),
@@ -260,10 +328,10 @@ mod tests {
             no_parallel: false,
             dry_run: false,
             json: false,
-            preserve_structure: false,
             color: ColorWhen::Auto,
             quiet: false,
             verbose: false,
+            preserve_structure: false,
         };
         assert!(args.recursive());
 
