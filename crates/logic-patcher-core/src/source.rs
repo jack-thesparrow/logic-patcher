@@ -160,22 +160,20 @@ mod tests {
         assert_eq!(files, vec![dir.path().join("exam.logic")]);
     }
 
+    #[cfg(unix)]
     #[test]
     fn rejects_symlinks_by_default() {
+        use std::os::unix::fs::symlink;
         let dir = tempdir().unwrap();
         fs::write(dir.path().join("real.logic"), b"real").unwrap();
         // Create a symlink to a .logic file outside the directory
         let target = tempdir().unwrap();
         fs::write(target.path().join("target.logic"), b"target").unwrap();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::symlink;
-            symlink(
-                target.path().join("target.logic"),
-                dir.path().join("link.logic"),
-            )
-            .unwrap();
-        }
+        symlink(
+            target.path().join("target.logic"),
+            dir.path().join("link.logic"),
+        )
+        .unwrap();
 
         let files = Source::folder(dir.path()).collect().unwrap();
         // Should only find real.logic, not the symlink
@@ -183,21 +181,19 @@ mod tests {
         assert!(files[0].ends_with("real.logic"));
     }
 
+    #[cfg(unix)]
     #[test]
     fn follows_symlinks_when_enabled() {
+        use std::os::unix::fs::symlink;
         let dir = tempdir().unwrap();
         fs::write(dir.path().join("real.logic"), b"real").unwrap();
         let target = tempdir().unwrap();
         fs::write(target.path().join("target.logic"), b"target").unwrap();
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::symlink;
-            symlink(
-                target.path().join("target.logic"),
-                dir.path().join("link.logic"),
-            )
-            .unwrap();
-        }
+        symlink(
+            target.path().join("target.logic"),
+            dir.path().join("link.logic"),
+        )
+        .unwrap();
 
         let config = FolderConfig {
             recursive: true,
