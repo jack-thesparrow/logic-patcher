@@ -1,5 +1,3 @@
-
-
 /// Result of comparing a single file between Python and Rust implementations.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ComparisonResult {
@@ -76,7 +74,8 @@ impl DivergenceRules {
         // 4. Case-insensitive extension: Python skips .LOGIC, Rust processes
         if Self::is_case_insensitive_divergence(&py_str, &rs_str) {
             return ComparisonResult::ExpectedDivergence {
-                reason: "Case-insensitive .logic extension: Python skips, Rust processes (D15 fix)".into(),
+                reason: "Case-insensitive .logic extension: Python skips, Rust processes (D15 fix)"
+                    .into(),
             };
         }
 
@@ -99,7 +98,7 @@ impl DivergenceRules {
 
     fn is_non_ascii_divergence(py: &str, rs: &str) -> bool {
         // Python corrupts non-ASCII (replacement chars or truncation), Rust preserves
-        rs.chars().any(|c| !c.is_ascii()) && py != rs
+        !rs.is_ascii() && py != rs
     }
 
     fn is_length_divergence(py: &str, rs: &str) -> bool {

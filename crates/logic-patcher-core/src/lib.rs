@@ -17,7 +17,7 @@
 //!
 //! ```no_run
 //! use logic_patcher_core::{
-//!     Pipeline, Source, StudentIdentity, extract_identity, read_binary,
+//!     FolderConfig, Pipeline, Source, StudentIdentity, extract_identity, read_binary,
 //! };
 //! use std::path::PathBuf;
 //!
@@ -28,8 +28,9 @@
 //!
 //! // Patch a batch of files
 //! let new_identity = StudentIdentity::new("New Name".into(), "NEW123".into());
+//! let config = FolderConfig { recursive: true, follow_symlinks: false };
 //! let pipeline = Pipeline::new(
-//!     Source::folder("input_dir", true),
+//!     Source::folder_with_config("input_dir", config),
 //!     PathBuf::from("output_dir"),
 //!     new_identity,
 //! ).with_event_handler(|e| println!("{}", e.as_log_line()));
@@ -44,6 +45,7 @@ pub mod fsio;
 pub mod identity;
 pub mod mutf8;
 pub mod naming;
+pub mod outcome;
 pub mod pipeline;
 pub mod source;
 
@@ -54,5 +56,6 @@ pub use fsio::*;
 pub use identity::*;
 pub use mutf8::*;
 pub use naming::*;
+pub use outcome::*;
 pub use pipeline::*;
 pub use source::*;

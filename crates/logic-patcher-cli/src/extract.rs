@@ -1,6 +1,6 @@
 use anyhow::{Context, Result};
-use include_dir::{include_dir, Dir};
-use logic_patcher_core::{Pipeline, Source, StudentIdentity};
+use include_dir::{Dir, include_dir};
+use logic_patcher_core::{FolderConfig, Pipeline, Source, StudentIdentity};
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -16,6 +16,7 @@ pub struct ExtractConfig {
     pub interactive: bool,
 }
 
+#[allow(dead_code)]
 pub struct ExtractResult {
     pub extracted: usize,
     pub patched: usize,
@@ -25,12 +26,6 @@ pub struct ExtractResult {
 
 pub fn run_extract(config: ExtractConfig) -> Result<ExtractResult> {
     let start = Instant::now();
-
-    // Debug: list all embedded assets
-    eprintln!("[DEBUG] Embedded assets:");
-    for entry in ASSETS_DIR.entries() {
-        eprintln!("[DEBUG]   {}", entry.path().display());
-    }
 
     // Determine output directory
     let output_dir = if config.output_dir.as_os_str().is_empty() {
@@ -52,9 +47,12 @@ pub fn run_extract(config: ExtractConfig) -> Result<ExtractResult> {
 
     // Extract all assets
     let mut extracted_count = 0;
-    let mut errors = Vec::new();
-
-    extract_dir(&ASSETS_DIR, &output_dir, &Path::new(""), &mut extracted_count, &mut errors)?;
+    extract_dir(
+        &ASSETS_DIR,
+        &output_dir,
+        Path::new(""),
+        &mut extracted_count,
+    )?;
 
     if extracted_count == 0 {
         anyhow::bail!("No assets found to extract");
@@ -96,12 +94,17 @@ pub fn run_extract(config: ExtractConfig) -> Result<ExtractResult> {
     println!("[..] Starting patch phase for {} files", extracted_count);
 
     // Run pipeline on extracted files
-    let source = Source::folder(&output_dir, true);
+    let folder_config = FolderConfig {
+        recursive: true,
+        follow_symlinks: false,
+    };
+    let source = Source::folder_with_config(&output_dir, folder_config);
     let identity = StudentIdentity::new(config.name, config.roll);
 
     let pipeline = Pipeline::new(source, output_dir.clone(), identity)
         .with_event_handler(|e| println!("{}", e.as_log_line()))
-        .with_parallel(true);
+        .with_parallel(true)
+        .with_preserve_structure(true, Some(output_dir.clone()));
 
     let summary = pipeline.run().context("Pipeline failed")?;
 
@@ -120,37 +123,36 @@ pub fn run_extract(config: ExtractConfig) -> Result<ExtractResult> {
     })
 }
 
-fn extract_dir(dir: &Dir, output_base: &Path, dir_base_path: &Path, count: &mut usize, errors: &mut Vec<String>) -> Result<()> {
+fn extract_dir(
+    dir: &Dir,
+    output_base: &Path,
+    dir_base_path: &Path,
+    count: &mut usize,
+) -> Result<()> {
     for entry in dir.entries() {
         let full_rel_path = entry.path();
-        // Compute path relative to the current directory's base path
-        let rel_to_dir = full_rel_path.strip_prefix(dir_base_path).unwrap_or(&full_rel_path);
-        
-        // Only process direct children of the current directory
-        if rel_to_dir.components().count() != 1 {
-            continue;
-        }
-        
+        let rel_to_dir = full_rel_path
+            .strip_prefix(dir_base_path)
+            .unwrap_or(full_rel_path);
         let output_path = output_base.join(rel_to_dir);
 
-        eprintln!("[DEBUG] full_rel_path={}, dir_base_path={}, rel_to_dir={}, output_path={}", 
-                  full_rel_path.display(), dir_base_path.display(), rel_to_dir.display(), output_path.display());
-
         if let Some(subdir) = entry.as_dir() {
-            fs::create_dir_all(&output_path)
-                .with_context(|| format!("Failed to create directory: {}", output_path.display()))?;
-            // Recursively extract subdirectory
-            extract_dir(subdir, &output_path, &full_rel_path, count, errors)?;
+            fs::create_dir_all(&output_path).with_context(|| {
+                format!("Failed to create directory: {}", output_path.display())
+            })?;
+            extract_dir(subdir, &output_path, full_rel_path, count)?;
         } else if let Some(file) = entry.as_file() {
+            if full_rel_path.extension().is_none_or(|ext| ext != "logic") {
+                continue;
+            }
             if let Some(parent) = output_path.parent() {
-                fs::create_dir_all(parent)
-                    .with_context(|| format!("Failed to create parent directory: {}", parent.display()))?;
+                fs::create_dir_all(parent).with_context(|| {
+                    format!("Failed to create parent directory: {}", parent.display())
+                })?;
             }
             fs::write(&output_path, file.contents())
                 .with_context(|| format!("Failed to write file: {}", output_path.display()))?;
             *count += 1;
-        } else {
-            errors.push(format!("Failed to read file contents: {}", full_rel_path.display()));
         }
     }
     Ok(())
@@ -165,7 +167,9 @@ fn prompt_input(prompt: &str) -> Result<String> {
     io::stdout().flush().context("Failed to flush stdout")?;
 
     let mut input = String::new();
-    io::stdin().read_line(&mut input).context("Failed to read input")?;
+    io::stdin()
+        .read_line(&mut input)
+        .context("Failed to read input")?;
 
     let input = input.trim().to_string();
     if input.is_empty() {

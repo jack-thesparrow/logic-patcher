@@ -5,6 +5,7 @@
 
 use crate::format::{ParseError, ParsedStudentIdentity as ParsedIdentity, read_student_identity};
 use crate::mutf8::encode_checked;
+use std::fmt;
 
 /// A parsed and validated student identity.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -19,7 +20,10 @@ pub struct StudentIdentity {
 impl StudentIdentity {
     /// Create a new identity from name and roll parts.
     pub fn new(name: String, roll: String) -> Self {
-        Self { name, roll }
+        Self {
+            name: name.trim().to_owned(),
+            roll: roll.trim().to_owned(),
+        }
     }
 
     /// Parse a `StudentIdentity` from a `ParsedStudentIdentity`.
@@ -27,19 +31,13 @@ impl StudentIdentity {
     /// The raw string must contain exactly one space separating name and roll.
     pub fn from_parsed(parsed: &ParsedIdentity) -> Result<Self, IdentityError> {
         let raw = &parsed.raw;
-        let parts: Vec<&str> = raw.splitn(2, ' ').collect();
-        if parts.len() != 2 {
+        let Some((name, roll)) = raw.rsplit_once(' ') else {
             return Err(IdentityError::InvalidFormat(raw.clone()));
-        }
+        };
         Ok(Self {
-            name: parts[0].to_string(),
-            roll: parts[1].to_string(),
+            name: name.to_string(),
+            roll: roll.to_string(),
         })
-    }
-
-    /// Reconstruct the "name roll" string for encoding.
-    pub fn to_string(&self) -> String {
-        format!("{} {}", self.name, self.roll)
     }
 
     /// Get the MUTF-8 encoded length of the identity string.
@@ -64,6 +62,12 @@ impl StudentIdentity {
             return Err(IdentityError::TooLong);
         }
         Ok(())
+    }
+}
+
+impl fmt::Display for StudentIdentity {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(formatter, "{} {}", self.name, self.roll)
     }
 }
 
@@ -135,6 +139,24 @@ mod tests {
         })
         .unwrap();
         assert_eq!(id, parsed);
+    }
+
+    #[test]
+    fn preserves_internal_name_casing_and_spaces() {
+        let identity =
+            StudentIdentity::new("  McDonald van der Waals  ".into(), " BT24CS001 ".into());
+        assert_eq!(identity.name, "McDonald van der Waals");
+        assert_eq!(identity.roll, "BT24CS001");
+
+        let parsed = StudentIdentity::from_parsed(&ParsedIdentity {
+            raw: "McDonald van der Waals BT24CS001".into(),
+            tag_offset: 0,
+            payload_start: 0,
+            payload_len: 0,
+        })
+        .unwrap();
+        assert_eq!(parsed.name, "McDonald van der Waals");
+        assert_eq!(parsed.roll, "BT24CS001");
     }
 
     #[test]

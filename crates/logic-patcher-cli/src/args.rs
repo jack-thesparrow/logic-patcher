@@ -1,6 +1,10 @@
 use clap::{ArgAction, Parser, Subcommand, ValueEnum};
 use std::path::PathBuf;
 
+fn default_jobs() -> usize {
+    (num_cpus::get().saturating_mul(4)).clamp(1, 32)
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
 pub enum ColorWhen {
     Auto,
@@ -45,6 +49,30 @@ pub enum Command {
         /// Show progress output.
         #[arg(long, default_value_t = true)]
         progress: bool,
+    },
+    /// Inspect a `.logic` file without modifying it.
+    Inspect {
+        /// File to inspect.
+        #[arg(value_name = "FILE")]
+        file: PathBuf,
+
+        /// Emit machine-readable JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Verify that a `.logic` file contains the requested identity.
+    Verify {
+        /// File to verify.
+        #[arg(value_name = "FILE")]
+        file: PathBuf,
+
+        /// Expected student name.
+        #[arg(short = 'n', long, value_name = "NAME")]
+        name: String,
+
+        /// Expected roll number.
+        #[arg(short = 'r', long, value_name = "ROLL")]
+        roll: String,
     },
 }
 
@@ -136,7 +164,12 @@ pub struct Args {
     pub files: Vec<PathBuf>,
 
     /// Output directory for patched files.
-    #[arg(short = 'o', long, value_name = "DIR", default_value = "replaced_output")]
+    #[arg(
+        short = 'o',
+        long,
+        value_name = "DIR",
+        default_value = "replaced_output"
+    )]
     pub output: PathBuf,
 
     /// Preserve directory structure when using --folder (mirrors input tree).
@@ -151,8 +184,24 @@ pub struct Args {
     #[arg(long, conflicts_with = "recursive")]
     pub no_recursive: bool,
 
+    /// Follow symbolic links when scanning directories (with --folder).
+    #[arg(long, requires = "folder")]
+    pub follow_symlinks: bool,
+
+    /// Modify files in-place (creates timestamped .bak files).
+    #[arg(long)]
+    pub in_place: bool,
+
+    /// Directory to store backup files (default: alongside original files).
+    #[arg(long, requires = "in_place", value_name = "DIR")]
+    pub backup_dir: Option<PathBuf>,
+
+    /// Skip confirmation prompt for in-place modification.
+    #[arg(long, requires = "in_place")]
+    pub yes: bool,
+
     /// Number of parallel workers.
-    #[arg(short = 'j', long, value_name = "N", default_value_t = num_cpus::get())]
+    #[arg(short = 'j', long, value_name = "N", default_value_t = default_jobs())]
     pub jobs: usize,
 
     /// Run sequentially (disable parallelism).
@@ -204,27 +253,29 @@ impl Args {
                 } => {
                     // If not interactive, name and roll must be provided
                     if !interactive {
-                        if name.as_deref().map_or(true, |s| s.is_empty()) {
+                        if name.as_deref().is_none_or(str::is_empty) {
                             eprintln!("error: --name is required when not in interactive mode");
                             return Err(ExitCode::Usage);
                         }
-                        if roll.as_deref().map_or(true, |s| s.is_empty()) {
+                        if roll.as_deref().is_none_or(str::is_empty) {
                             eprintln!("error: --roll is required when not in interactive mode");
                             return Err(ExitCode::Usage);
                         }
                     }
                     return Ok(());
                 }
-                Command::Generate { .. } => return Ok(()),
+                Command::Generate { .. } | Command::Inspect { .. } | Command::Verify { .. } => {
+                    return Ok(());
+                }
             }
         }
 
         // Main command validation
-        if self.name.as_deref().map_or(true, |s| s.is_empty()) {
+        if self.name.as_deref().is_none_or(str::is_empty) {
             eprintln!("error: --name cannot be empty");
             return Err(ExitCode::Usage);
         }
-        if self.roll.as_deref().map_or(true, |s| s.is_empty()) {
+        if self.roll.as_deref().is_none_or(str::is_empty) {
             eprintln!("error: --roll cannot be empty");
             return Err(ExitCode::Usage);
         }
@@ -255,6 +306,10 @@ mod tests {
             output: "out".into(),
             recursive: true,
             no_recursive: false,
+            follow_symlinks: false,
+            in_place: false,
+            backup_dir: None,
+            yes: false,
             jobs: 4,
             no_parallel: false,
             dry_run: false,
@@ -278,6 +333,10 @@ mod tests {
             output: "out".into(),
             recursive: true,
             no_recursive: false,
+            follow_symlinks: false,
+            in_place: false,
+            backup_dir: None,
+            yes: false,
             jobs: 4,
             no_parallel: false,
             dry_run: false,
@@ -301,6 +360,10 @@ mod tests {
             output: "out".into(),
             recursive: true,
             no_recursive: false,
+            follow_symlinks: false,
+            in_place: false,
+            backup_dir: None,
+            yes: false,
             jobs: 4,
             no_parallel: false,
             dry_run: false,
@@ -324,6 +387,10 @@ mod tests {
             output: "out".into(),
             recursive: true,
             no_recursive: false,
+            follow_symlinks: false,
+            in_place: false,
+            backup_dir: None,
+            yes: false,
             jobs: 4,
             no_parallel: false,
             dry_run: false,

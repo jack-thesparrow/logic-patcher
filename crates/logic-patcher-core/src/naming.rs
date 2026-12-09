@@ -30,7 +30,7 @@ pub fn unique_destinations(sources: &[PathBuf], out_dir: &Path) -> Result<Vec<(P
             .ok_or_else(|| Error::Naming(format!("invalid source path: {}", src.display())))?;
         let dst = out_dir.join(fname);
 
-        if used.insert(dst.clone()) {
+        if !dst.exists() && used.insert(dst.clone()) {
             result.push((src.clone(), dst));
             continue;
         }
@@ -46,7 +46,7 @@ pub fn unique_destinations(sources: &[PathBuf], out_dir: &Path) -> Result<Vec<(P
         let mut i = 1;
         loop {
             let candidate = out_dir.join(format!("{}_{}{}", stem, i, ext));
-            if used.insert(candidate.clone()) {
+            if !candidate.exists() && used.insert(candidate.clone()) {
                 result.push((src.clone(), candidate));
                 break;
             }
@@ -92,5 +92,15 @@ mod tests {
         let out = PathBuf::from("/out");
         let mapped = unique_destinations(&sources, &out).unwrap();
         assert_eq!(mapped[0].1, PathBuf::from("/out/report.final.logic"));
+    }
+
+    #[test]
+    fn unique_destinations_do_not_overwrite_existing_files() {
+        let dir = tempfile::tempdir().unwrap();
+        let sources = vec![PathBuf::from("/a/file.logic")];
+        std::fs::write(dir.path().join("file.logic"), b"existing").unwrap();
+
+        let mapped = unique_destinations(&sources, dir.path()).unwrap();
+        assert_eq!(mapped[0].1, dir.path().join("file_1.logic"));
     }
 }

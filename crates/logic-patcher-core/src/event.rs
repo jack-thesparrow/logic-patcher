@@ -35,6 +35,13 @@ pub enum Event {
     /// Progress update.
     Progress { completed: usize, total: usize },
 
+    /// Byte-level progress update for a file.
+    BytesProgress {
+        path: PathBuf,
+        bytes_read: u64,
+        bytes_total: u64,
+    },
+
     /// Pipeline finished.
     Finished { changed: usize, total: usize },
 }
@@ -59,6 +66,14 @@ impl Event {
             Event::FileError { path, error } => format!("[!!] {} ({})", path.display(), error),
             Event::Progress { completed, total } => {
                 format!("[..] Progress: {}/{}", completed, total)
+            }
+            Event::BytesProgress { path, bytes_read, bytes_total } => {
+                if *bytes_total > 0 {
+                    let pct = (*bytes_read as f64 / *bytes_total as f64 * 100.0) as u64;
+                    format!("[..] {} {:.1}% ({}/{} bytes)", path.display(), pct, bytes_read, bytes_total)
+                } else {
+                    format!("[..] {} ({}/{} bytes)", path.display(), bytes_read, bytes_total)
+                }
             }
             Event::Finished { changed, total } => {
                 format!("[..] Done. Changed: {}/{}", changed, total)

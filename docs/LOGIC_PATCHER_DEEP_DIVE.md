@@ -1745,7 +1745,7 @@ Each row records a decision, the evidence for it, the reasoning, what was reject
 | ID | Decision | Evidence | Rationale | Rejected alternative | Trade-off accepted | Survives port? |
 |---|---|---|---|---|---|---|
 | **D-01** | Detect the target field by a fixed **20-byte anchor** rather than by pattern-matching a name/roll shape | `core.py:8-9`; commit `2445d93` "Rewrite core with anchor-based binary parsing" | The anchor is a property of the *producer*, not of the *student*; it matches regardless of what the name looks like, in any script, of any length | Regex matching `Bt\d{2}[A-Za-z]{2}\d{3}` (the original `PATTERN`, commit `92ae7ba`) — broke on names outside the assumed shape and on non-Latin scripts | Brittle to producer changes; opaque to a reader | **Improve** — keep as fallback, add structural parsing (§12.7) |
-| **D-02** | Process **only** `.logic` files; ignore everything else in folder mode | `core.py:97-98`; commit `d0eae08` | Speed and clarity: a course folder is full of PDFs and images | Copying non-`.logic` files to the output (the pre-`d0eae08` behaviour) | The output tree is no longer a full mirror of the input tree | **Yes** — but make the extension check case-insensitive |
+| **D-02** | Process **only lowercase** `.logic` files; ignore everything else in folder mode | `core.py:97-98`; commit `d0eae08` | The course format's canonical extension is lowercase `.logic`; an exact filter makes the input contract explicit | Copying non-`.logic` files or accepting case variants | Files named `.LOGIC` or `.Logic` are intentionally ignored | **Yes** — preserve exact lowercase matching |
 | **D-03** | Never modify the original; write to `replaced_output/` | `core.py:83-84`; `README.md:24` | The user may want to keep the pristine release file; accidents are recoverable | In-place editing with a backup | Two copies on disk; output must be located | **Yes** — add an opt-in `--in-place` with a mandatory backup |
 | **D-04** | Mirror the source tree structure inside `replaced_output/` | `core.py:109-110` | Preserves context: `sectionA/quiz1.logic` stays `sectionA/quiz1.logic` | Flattening | Deep output trees | **Yes** |
 | **D-05** | Flat output + `_unique_dst` suffixing for explicit file lists | `core.py:129-140`, `:158-162` | Explicit selections may come from unrelated directories; flattening avoids a synthetic hierarchy | Mirroring relative to a common ancestor | Sibling files with equal names collide and get renamed | **Yes**, but with an `O(k)` allocator |
@@ -1756,7 +1756,7 @@ Each row records a decision, the evidence for it, the reasoning, what was reject
 | **D-10** | Normalise the name with `str.title()` and the roll with `str.upper()` — **GUI only** | `gui.py:283-288` | Convenience: the user types `rahul tudu` and gets `Rahul Tudu` | Leaving input verbatim; a Unicode-aware caser | Destroys legitimate casing (`McDonald` → `Mcdonald`); inconsistent with the CLI | **No** — normalise in the *core*, in one place, for both front ends |
 | **D-11** | The written value is `name + " " + roll` with one ASCII space | `core.py:86`, `:147` | Matches the observed format of the original field | Separate fields (impossible — the format has one string); configurable separator | A name or roll containing a space produces an ambiguous value | **Yes** — make the separator a named constant and validate inputs |
 | **D-12** | Enforce the 65 535-byte limit before writing | `core.py:87-91`, `:148-149` | Java cannot represent longer strings; fail early rather than corrupt | Silently truncating | Uses the wrong byte metric (standard vs modified UTF-8) | **Yes**, with the metric corrected |
-| **D-13** | Patch only the **first** anchor occurrence | `core.py:20` | Simple; the identity appears once in practice | Patch all occurrences; locate by field name | Files with multiple identity strings are patched incompletely | **Revisit** — report the count, offer `--all` |
+| **D-13** | Patch only the **first valid** anchor occurrence | `core.py:20` | A `.logic` file represents one submission identity; changing additional matching strings risks mutating unrelated serialized data | Patch all occurrences; locate by field name | A multi-identity/roster format is out of scope until a structural parser can identify fields safely | **Yes** — preserve first-match semantics and report it clearly |
 | **D-14** | PySide6 for the GUI | `pyproject.toml:15`; `gui.py:12-24` | Mature, complete widget set, native file dialogs, drag-and-drop, `QSettings` | Tkinter (too limited), web-tech (heavy), a native framework (none portable) | ~150 MB runtime footprint once bundled | **No** — GPUI (§14) |
 | **D-15** | Fusion style + charcoal dark palette + system theme following | `gui.py:877-921` | Consistent look across platforms; automatic light/dark | Platform-native styling (inconsistent) | The light theme is the *platform default*, not a designed counterpart | **Yes** — GPUI has a first-class `Theme` trait |
 | **D-16** | In-app updater: GitHub API → download → `pkexec dpkg -i` / launch `.exe` | `gui.py:651-870` | One-click updates for end users who are not comfortable with a terminal | "Download the release manually" | **No integrity verification**; privilege escalation; no rollback | **Redesign** — verify checksums, use a user-level installer, keep the old version until success |
@@ -1827,9 +1827,9 @@ Java's reader         : reads 13 bytes, sees 0xF0 → UTFDataFormatException
 
 `bytes.find` returns the first match. If a file contains more than one identity-bearing string (for example a roster *and* a submission record), only the first is rewritten, and the tool reports one replacement. The second occurrence retains the original identity.
 
-**Fix (Rust).** Scan for *all* anchor occurrences (`memchr::memmem::find_iter`), patch every occurrence, and report the count. Keep `--first-only` as an option if the producer is known to emit one.
+**Rust decision.** This is an intentional compatibility boundary, not a Rust feature gap. The Rust implementation patches the first valid identity field only. A second anchor may describe unrelated serialized data; patching every byte-pattern match is unsafe without a structural parser that can identify the field by schema. Report the selected first match and leave further matches untouched.
 
-**Effort.** Small (~30 lines) once the scanner exists.
+**Implementation status.** Rejected. Keep a regression test that proves later anchors remain untouched.
 
 ---
 
@@ -2050,9 +2050,9 @@ Once a run starts, the only way to stop it is to kill the process. The worker is
 
 `fname.endswith(".logic")` and `p.endswith('.logic')` are case-sensitive everywhere. On Windows and macOS, where the filesystem is case-insensitive by default, `Exam.LOGIC` and `exam.Logic` are plausible real filenames — and they are silently skipped.
 
-**Fix (Rust).** `path.extension().is_some_and(|e| e.eq_ignore_ascii_case("logic"))`. Or use the `ignore` crate's `OverrideBuilder` to define the filter.
+**Rust decision.** Lowercase `.logic` is the supported input contract. Rust must continue to use an exact, case-sensitive extension check; `.LOGIC` and `.Logic` are intentionally ignored, even on case-insensitive filesystems. This matches the canonical course-file extension and avoids broadening the accepted input set without evidence that variants are produced.
 
-**Effort.** Trivial.
+**Implementation status.** Rejected. Keep a regression test that `.LOGIC` and `.Logic` are ignored.
 
 ---
 
@@ -2145,7 +2145,7 @@ The labels and spacing differ, so the two front ends do not share a format, and 
 |---|---|---|---|
 | D1 | **S1** | Format | Standard UTF-8 instead of modified UTF-8 → **corrupt output file** |
 | D10 | **S1** | Security | Updater installs/runs unverified downloads with root privileges |
-| D2 | S2 | Format | Only the first anchor occurrence is patched |
+| D2 | S2 | Format | Only the first anchor occurrence is patched; retained as an intentional Rust safety boundary |
 | D3 | S2 | Format | 65 535 limit measured with the wrong byte metric |
 | D4 | S2 | I/O | Nested `replaced_output` directories are reprocessed |
 | D5 | S2 | CLI | `~` is not expanded; the README's example is broken |
@@ -2157,7 +2157,7 @@ The labels and spacing differ, so the two front ends do not share a format, and 
 | D12 | S2 | I/O | Non-atomic writes leave truncated files on failure |
 | D13 | S3 | Perf | Whole file in memory × 3 copies × 32 workers |
 | D14 | S3 | UX | No cancellation |
-| D15 | S3 | I/O | Case-sensitive `.logic` matching |
+| D15 | S3 | I/O | Case-sensitive `.logic` matching; retained as the exact Rust input contract |
 | D16 | S3 | Packaging | `.deb` omits Qt runtime dependencies |
 | D17 | S3 | CLI | No meaningful exit codes; raw tracebacks |
 | D18 | S3 | Robustness | One worker exception aborts the batch |
@@ -2821,7 +2821,7 @@ pub fn scan_first(data: &[u8]) -> Option<usize> {
 }
 ```
 
-`memchr::memmem::find_iter` is a SIMD-accelerated substring search that handles overlapping and adjacent matches correctly. It is the direct analogue of Python's `bytes.find`, but it lets us enumerate **all** occurrences (fixing **D2**) at no extra cost.
+`memchr::memmem::find_iter` is a SIMD-accelerated substring search that handles overlapping and adjacent matches correctly. It remains useful for diagnostics and future structural verification, but the patch path selects the **first valid** occurrence only. Enumerating anchors must not be confused with authorizing multiple mutations.
 
 **The parser.**
 
@@ -2874,7 +2874,7 @@ pub enum ParseError {
 | Wrong tag | `(None, None)` | `Err(UnsupportedLayout)` |
 | Length overruns EOF | `(None, None)` | `Err(Truncated { declared, available })` |
 | Bad encoding | silently replaced | `Err(InvalidEncoding)` |
-| Multiple anchors | first only | `scan_all` available; `locate_identity` takes the first, `locate_all` takes every |
+| Multiple anchors | first only | first valid anchor only; later matches remain untouched by design |
 
 ### 12.5 The patch module
 
@@ -3236,7 +3236,7 @@ pub fn write_atomic(path: &Path, data: &[u8]) -> std::io::Result<()> {
 
 | Concern | Rust approach |
 |---|---|
-| Extension matching | `path.extension().is_some_and(|e| e.eq_ignore_ascii_case("logic"))` — fixes D15 |
+| Extension matching | `path.extension().is_some_and(|e| e == "logic")` — exact lowercase `.logic` is the supported input contract |
 | Recursive walk | `walkdir` (or `ignore`, which adds gitignore support) with `follow_links(false)` |
 | Symlink loops | `follow_links(false)` — never followed |
 | `~` expansion | `shellexpand::tilde` in the CLI's argument layer |
@@ -3466,7 +3466,7 @@ pub fn legacy_args(cli: &Cli) -> Option<(&str, &str, &Path)> {
 | Verify | ❌ | ✅ |
 | Configurable worker count | ❌ | ✅ |
 | `~` expansion | ❌ | ✅ |
-| Case-insensitive `.logic` matching | ❌ | ✅ |
+| Exact lowercase `.logic` matching | ✅ | ✅ |
 | Modified-UTF-8 correctness | ❌ | ✅ |
 | Cancellation (`Ctrl-C` → clean exit) | ❌ (KeyboardInterrupt traceback) | ✅ |
 
@@ -3886,7 +3886,7 @@ Every test in `tests/test_core.py` gets a Rust counterpart. The mapping is mecha
 | `test_patch_returns_none_on_content_mismatch` | `patch_rejects_content_mismatch` | `Err(Error::ContentMismatch)` |
 | `test_patch_handles_longer_replacement` | `patch_handles_growth` | `Vec::splice` semantics |
 | `test_patch_handles_shorter_replacement` | `patch_handles_shrink` | `Vec::splice` semantics |
-| `test_non_logic_files_are_ignored` | `non_logic_files_are_ignored` | Case-insensitive extension check (**D15**) |
+| `test_non_logic_files_are_ignored` | `non_logic_files_are_ignored` | Exact lowercase extension check; `.LOGIC` remains ignored |
 | `test_logic_file_without_anchor_is_written_unchanged` | `unpatchable_file_is_copied_verbatim` | `Event::Skipped` |
 | `test_logic_file_with_anchor_is_replaced` | `valid_file_is_patched` | |
 | `test_replaced_output_excluded_from_walk` | `output_dir_is_pruned` | `WalkDir` + `filter_entry` (**D4**) |
@@ -3899,7 +3899,7 @@ Every test in `tests/test_core.py` gets a Rust counterpart. The mapping is mecha
 | `test_non_logic_paths_are_skipped` | `file_list_filters_non_logic` | |
 | `test_progress_callback_called_for_each_logic_file` | `file_list_reports_progress` | |
 | *(new)* | `nested_output_dir_is_pruned` | (**D4**) |
-| *(new)* | `two_anchors_are_both_patched` | (**D2**) |
+| *(new)* | `later_anchors_remain_untouched` | First-valid-anchor policy (**D2**) |
 | *(new)* | `supplementary_character_round_trips` | (**D1**) |
 | *(new)* | `nul_is_encoded_as_c0_80` | (**D1**) |
 | *(new)* | `four_byte_form_is_rejected` | (**D1**) |
@@ -4020,8 +4020,8 @@ crates/logic-patcher-fixtures/       (Rust fixture generator)
 | Non-ASCII name | Corrupt output or skip | Correct output | **D1** |
 | Payload > 64 KiB | Accepted, length truncated | Rejected with an error | **D3** |
 | Nested `replaced_output` | Reprocessed | Pruned | **D4** |
-| `.LOGIC` extension | Skipped | Processed | **D15** |
-| Multiple anchors | First patched | All patched | **D2** |
+| `.LOGIC` extension | Skipped | Skipped | exact lowercase input contract |
+| Multiple anchors | First patched | First valid anchor patched | intentional safety boundary |
 | Failure message | One generic message | Typed, specific messages | **D6** |
 
 **The harness runs over a matrix of inputs:**
@@ -4180,9 +4180,7 @@ cargo build --release
 
 | ID | Item | Addresses | Effort |
 |---|---|---|---|
-| P1-1 | Patch every anchor occurrence; report the count | **D2** | S |
 | P1-2 | Prune `replaced_output` at every depth; never follow symlinks | **D4** | S |
-| P1-3 | Case-insensitive `.logic` matching | **D15** | XS |
 | P1-4 | Expand `~` in path arguments; fix the README example | **D5** | XS |
 | P1-5 | Normalise the identity **once**, in the core, for both front ends; stop using `.title()` | **D8** | S |
 | P1-6 | Global progress across all sources; byte-level progress | **D9** | S |
@@ -4447,7 +4445,7 @@ Every string the core can emit, with its producer and the GUI's styling.
 | Patch an explicit file list | ✅ (GUI only) | ✅ (both) | planned |
 | Flat output with `_1` suffixes for file lists | ✅ | ✅ (O(k) allocator) | planned |
 | Copy unpatchable files unchanged | ✅ | ✅ | planned |
-| Skip non-`.logic` files | ✅ | ✅ (case-insensitive) | improved |
+| Skip non-`.logic` files | ✅ | ✅ (exact lowercase `.logic`) | explicit compatibility contract |
 | Never modify the original | ✅ | ✅ (+ optional `--in-place`) | improved |
 | Live progress bar | ✅ (per folder) | ✅ (global, with bytes) | improved |
 | Colour-coded log | ✅ (prefix parsing) | ✅ (typed events) | improved |

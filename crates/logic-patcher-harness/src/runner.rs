@@ -49,10 +49,7 @@ pub fn run_rust(
 ) -> Result<(Vec<u8>, Option<String>)> {
     let _output_file = output_dir.join(input_file.file_name().unwrap());
     let source = logic_patcher_core::Source::files(vec![input_file.to_path_buf()]);
-    let identity = logic_patcher_core::StudentIdentity::new(
-        name.to_string(),
-        roll.to_string(),
-    );
+    let identity = logic_patcher_core::StudentIdentity::new(name.to_string(), roll.to_string());
 
     let pipeline = logic_patcher_core::Pipeline::new(source, output_dir.to_path_buf(), identity);
     let summary = pipeline.run().map_err(|e| anyhow::anyhow!(e.to_string()))?;
@@ -92,7 +89,7 @@ pub fn run_harness(
     let mut files = Vec::new();
     for entry in WalkDir::new(input_dir).into_iter().filter_map(Result::ok) {
         let path = entry.path();
-        if path.is_file() && path.extension().map_or(false, |e| e == "logic") {
+        if path.is_file() && path.extension().is_some_and(|e| e == "logic") {
             files.push(path.to_path_buf());
         }
     }
@@ -105,20 +102,24 @@ pub fn run_harness(
 
     for file in &files {
         // Run Python
-        let (py_out, py_stderr) = run_python("python3 -m logic_patcher", file, &python_out_dir, name, roll)?;
+        let (py_out, py_stderr) = run_python(
+            "python3 -m logic_patcher",
+            file,
+            &python_out_dir,
+            name,
+            roll,
+        )?;
 
         // Run Rust
         let (rs_out, rs_error) = run_rust(file, &rust_out_dir, name, roll)?;
 
         // Classify
-        let result = DivergenceRules::classify(
-            &py_out,
-            &rs_out,
-            &py_stderr,
-            rs_error.as_deref(),
-        );
+        let result = DivergenceRules::classify(&py_out, &rs_out, &py_stderr, rs_error.as_deref());
 
-        results.push((file.file_name().unwrap().to_string_lossy().to_string(), result));
+        results.push((
+            file.file_name().unwrap().to_string_lossy().to_string(),
+            result,
+        ));
     }
 
     let _elapsed_ms = start.elapsed().as_millis() as u64;
@@ -140,7 +141,9 @@ fn shell_escape(s: &str) -> String {
     if s.is_empty() {
         return "''".to_string();
     }
-    if s.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-' || c == '.') {
+    if s.chars()
+        .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-' || c == '.')
+    {
         return s.to_string();
     }
     let mut escaped = String::new();
