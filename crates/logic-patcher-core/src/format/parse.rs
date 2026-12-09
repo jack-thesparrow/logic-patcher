@@ -3,7 +3,7 @@
 //! This module locates the anchor, parses the `TC_STRING` payload, and returns
 //! the decoded student identity string along with the byte offsets needed for patching.
 
-use crate::format::anchor::{check_payload_bounds, find_anchor, payload_len};
+use crate::format::anchor::{check_payload_bounds, find_anchor_strict, payload_len};
 use crate::mutf8::{DecodeError, decode};
 
 /// Result of reading the student identity field from a `.logic` file.
@@ -28,7 +28,7 @@ pub struct ParsedStudentIdentity {
 /// Returns `Err(ParseError)` otherwise (anchor missing, wrong tag, truncation,
 /// bad length, decode failure).
 pub fn read_student_identity(data: &[u8]) -> Result<ParsedStudentIdentity, ParseError> {
-    let tag_off = find_anchor(data).ok_or(ParseError::AnchorNotFound)?;
+    let tag_off = find_anchor_strict(data).ok_or(ParseError::AnchorNotFound)?;
 
     if tag_off + 3 > data.len() {
         return Err(ParseError::MissingOrInvalidTag);
@@ -122,7 +122,7 @@ mod tests {
         data.push(0x75); // wrong tag
         assert!(matches!(
             read_student_identity(&data),
-            Err(ParseError::AnchorNotFound)
+            Err(ParseError::MissingOrInvalidTag)
         ));
     }
 
@@ -135,7 +135,7 @@ mod tests {
         data.push(0x00); // only one length byte
         assert!(matches!(
             read_student_identity(&data),
-            Err(ParseError::AnchorNotFound)
+            Err(ParseError::MissingOrInvalidTag)
         ));
     }
 

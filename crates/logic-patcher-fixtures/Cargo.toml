@@ -1,0 +1,9 @@
+[package]
+name = "logic-patcher-fixtures"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+logic-patcher-core = {path = "../logic-patcher-core"}
+
+[dev-dependencies]

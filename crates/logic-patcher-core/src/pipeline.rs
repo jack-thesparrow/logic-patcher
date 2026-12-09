@@ -10,7 +10,7 @@ use crate::fsio::{atomic_write, read_binary};
 use crate::identity::{StudentIdentity, extract_identity};
 use crate::naming::unique_destinations;
 use crate::source::Source;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 /// Summary of a pipeline run.
@@ -34,6 +34,9 @@ pub struct Pipeline {
     new_identity: StudentIdentity,
     on_event: Option<Box<dyn Fn(Event) + Send + Sync>>,
     parallel: bool,
+    dry_run: bool,
+    preserve_structure: bool,
+    source_root: Option<PathBuf>,
 }
 
 impl Pipeline {
@@ -45,7 +48,17 @@ impl Pipeline {
             new_identity,
             on_event: None,
             parallel: false,
+            dry_run: false,
+            preserve_structure: false,
+            source_root: None,
         }
+    }
+
+    /// Enable or disable preserving directory structure.
+    pub fn with_preserve_structure(mut self, preserve: bool, source_root: Option<PathBuf>) -> Self {
+        self.preserve_structure = preserve;
+        self.source_root = source_root;
+        self
     }
 
     /// Set an event handler for progress reporting.
@@ -57,6 +70,12 @@ impl Pipeline {
     /// Enable or disable parallel processing (requires `rayon` feature).
     pub fn with_parallel(mut self, parallel: bool) -> Self {
         self.parallel = parallel;
+        self
+    }
+
+    /// Enable or disable dry-run mode (simulate without writing).
+    pub fn with_dry_run(mut self, dry_run: bool) -> Self {
+        self.dry_run = dry_run;
         self
     }
 
@@ -76,7 +95,17 @@ impl Pipeline {
 
         self.emit(Event::Started { total_files: total });
 
-        let mappings = unique_destinations(&files, &self.out_dir)?;
+        // Compute destination mappings
+        let mappings = if self.preserve_structure {
+            if let Some(source_root) = &self.source_root {
+                self.compute_structured_mappings(&files, source_root)?
+            } else {
+                unique_destinations(&files, &self.out_dir)?
+            }
+        } else {
+            unique_destinations(&files, &self.out_dir)?
+        };
+
         let summary = Arc::new(Mutex::new(Summary {
             total,
             ..Default::default()
@@ -92,10 +121,16 @@ impl Pipeline {
             let patched = patch(&data, parsed.tag_offset, &old_raw, &new_raw)
                 .map_err(|e| Error::Pipeline(e.to_string()))?;
 
-            atomic_write(&dst, &patched).map_err(|e| Error::Pipeline(e.to_string()))?;
+            if !self.dry_run {
+                atomic_write(&dst, &patched).map_err(|e| Error::Pipeline(e.to_string()))?;
+            }
 
-            let identity =
-                extract_identity(&patched).map_err(|e| Error::Pipeline(e.to_string()))?;
+            let identity = if self.dry_run {
+                read_student_identity(&patched).map_err(|e| Error::Pipeline(e.to_string()))?;
+                extract_identity(&patched).map_err(|e| Error::Pipeline(e.to_string()))?
+            } else {
+                extract_identity(&patched).map_err(|e| Error::Pipeline(e.to_string()))?
+            };
 
             self.emit(Event::FilePatched {
                 path: src,
@@ -110,43 +145,22 @@ impl Pipeline {
         };
 
         if self.parallel {
-            #[cfg(feature = "rayon")]
-            {
-                use rayon::prelude::*;
-                mappings.into_par_iter().for_each(|m| {
-                    let src_path = m.0.clone();
-                    self.emit(Event::FileStarted {
-                        path: src_path.clone(),
-                        index: 0,
-                        total,
-                    });
-                    if let Err(e) = process_one(m) {
-                        self.emit(Event::FileError {
-                            path: src_path,
-                            error: e.to_string(),
-                        });
-                        summary.lock().unwrap().errors += 1;
-                    }
+            use rayon::prelude::*;
+            mappings.into_par_iter().for_each(|m| {
+                let src_path = m.0.clone();
+                self.emit(Event::FileStarted {
+                    path: src_path.clone(),
+                    index: 0,
+                    total,
                 });
-            }
-            #[cfg(not(feature = "rayon"))]
-            {
-                for m in mappings {
-                    let src_path = m.0.clone();
-                    self.emit(Event::FileStarted {
-                        path: src_path.clone(),
-                        index: 0,
-                        total,
+                if let Err(e) = process_one(m) {
+                    self.emit(Event::FileError {
+                        path: src_path,
+                        error: e.to_string(),
                     });
-                    if let Err(e) = process_one(m) {
-                        self.emit(Event::FileError {
-                            path: src_path,
-                            error: e.to_string(),
-                        });
-                        summary.lock().unwrap().errors += 1;
-                    }
+                    summary.lock().unwrap().errors += 1;
                 }
-            }
+            });
         } else {
             for (idx, m) in mappings.into_iter().enumerate() {
                 let src_path = m.0.clone();
@@ -172,6 +186,27 @@ impl Pipeline {
         });
 
         Ok(final_summary)
+    }
+
+    /// Compute destination mappings preserving directory structure.
+    fn compute_structured_mappings(
+        &self,
+        files: &[PathBuf],
+        source_root: &Path,
+    ) -> Result<Vec<(PathBuf, PathBuf)>> {
+        use crate::error::Error;
+        let mut mappings = Vec::with_capacity(files.len());
+
+        for src in files {
+            // Compute relative path from source root
+            let rel = src
+                .strip_prefix(source_root)
+                .map_err(|_| Error::Pipeline(format!("source path not under root: {}", src.display())))?;
+
+            let dst = self.out_dir.join(rel);
+            mappings.push((src.clone(), dst));
+        }
+        Ok(mappings)
     }
 }
 

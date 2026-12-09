@@ -6,7 +6,7 @@
 //!
 //! The anchor consists of:
 //! - A 14-byte prefix: class descriptor header + serialVersionUID (8 bytes of 0xFF) + field count (0x001F)
-//! - Variable padding of `TC_NULL` (0x70) bytes
+//! - **Exactly 6 bytes** of `TC_NULL` (0x70) padding (matches Python reference implementation)
 //! - The `TC_STRING` tag (0x74) followed by a 2-byte big-endian length and the MUTF-8 payload
 //!
 //! This module provides functions to locate the anchor and validate the TC_STRING structure.
@@ -30,7 +30,14 @@ pub const ANCHOR_PREFIX: &[u8; 14] = b"sq\0~\0\x1f\xff\xff\xff\xff\xff\xff\xff\x
 /// Length of the anchor prefix in bytes.
 pub const PREFIX_LEN: usize = 14;
 
-/// Maximum padding bytes (0x70) to scan before giving up.
+/// The **strict 20-byte anchor** matching Python's reference implementation:
+/// 14-byte prefix + exactly 6 bytes of TC_NULL (0x70) padding.
+pub const STRICT_ANCHOR: &[u8; 20] = b"sq\0~\0\x1f\xff\xff\xff\xff\xff\xff\xff\xff\x70\x70\x70\x70\x70\x70";
+
+/// Length of the strict anchor in bytes.
+pub const STRICT_ANCHOR_LEN: usize = 20;
+
+/// Maximum padding bytes (0x70) to scan before giving up (flexible scanner).
 const MAX_PADDING_SCAN: usize = 64;
 
 /// Find the anchor prefix using SIMD-accelerated `memchr`.
@@ -40,10 +47,20 @@ pub fn find_prefix(data: &[u8]) -> Option<usize> {
     memchr::memmem::find(data, ANCHOR_PREFIX)
 }
 
+/// Find the anchor using the **strict 20-byte anchor** (matches Python behavior).
+///
+/// Returns the byte offset of the `TC_STRING` tag (anchor + 20), or `None` if not found.
+pub fn find_anchor_strict(data: &[u8]) -> Option<usize> {
+    memchr::memmem::find(data, STRICT_ANCHOR).map(|anchor_off| anchor_off + STRICT_ANCHOR_LEN)
+}
+
 /// Find the anchor position (prefix + padding) that is immediately followed by `TC_STRING`.
 ///
 /// Scans for the prefix, then skips `TC_NULL` (0x70) padding bytes to find the tag.
 /// Returns the byte offset of the `TC_STRING` tag, or `None` if no valid anchor is found.
+///
+/// This is the **flexible** scanner that accepts variable padding (0-64 bytes).
+/// Use `find_anchor_strict` for Python-compatible behavior.
 pub fn find_anchor(data: &[u8]) -> Option<usize> {
     let mut search_start = 0;
     while let Some(prefix_off) = find_prefix(&data[search_start..]) {

@@ -1,0 +1,254 @@
+use clap::{ArgAction, Parser, ValueEnum};
+use std::path::PathBuf;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
+pub enum ColorWhen {
+    Auto,
+    Always,
+    Never,
+}
+
+/// Color configuration derived from CLI flags.
+#[derive(Debug, Clone, Copy)]
+pub struct ColorConfig {
+    pub enabled: bool,
+}
+
+impl ColorConfig {
+    pub fn from_when(when: ColorWhen) -> Self {
+        let enabled = match when {
+            ColorWhen::Auto => atty::is(atty::Stream::Stdout),
+            ColorWhen::Always => true,
+            ColorWhen::Never => false,
+        };
+        Self { enabled }
+    }
+
+    pub fn apply(&self) {
+        owo_colors::set_override(self.enabled);
+    }
+}
+
+/// Exit codes for the CLI.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[repr(i32)]
+pub enum ExitCode {
+    Success = 0,
+    Error = 1,
+    Usage = 2,
+    NoFiles = 3,
+    NoPatched = 4,
+}
+
+impl From<ExitCode> for i32 {
+    fn from(c: ExitCode) -> i32 {
+        c as i32
+    }
+}
+
+/// CLI arguments for logic-patcher.
+#[derive(Debug, Parser)]
+#[command(
+    name = "logic-patcher",
+    version,
+    about = "Patch student identity in .logic files",
+    long_about = "Patch student identity (name + roll) in Java-serialized .logic files.\n\
+                   The identity is stored as a TC_STRING in a Java Object Serialization stream.",
+    after_help = "EXAMPLES:
+    logic-patcher --name \"Rahul Tudu\" --roll BT24CS001 --folder ./input
+    logic-patcher -n \"Kaia\" -r BT24CS010 -f file1.logic -f file2.logic -o ./out
+    logic-patcher --name Test --roll 123 --folder ./data --dry-run --json
+    logic-patcher -n A -r B --files *.logic --jobs 4 --color always",
+    arg_required_else_help = true
+)]
+#[derive(Clone)]
+pub struct Args {
+    /// Student name (required).
+    #[arg(short = 'n', long, required = true, value_name = "NAME")]
+    pub name: String,
+
+    /// Roll number (required).
+    #[arg(short = 'r', long, required = true, value_name = "ROLL")]
+    pub roll: String,
+
+    /// Recursively scan directory for .logic files.
+    #[arg(short = 'd', long, value_name = "DIR", conflicts_with = "files")]
+    pub folder: Option<PathBuf>,
+
+    /// Explicit list of .logic files to process.
+    #[arg(short = 'f', long, value_name = "FILES", num_args = 1.., conflicts_with = "folder")]
+    pub files: Vec<PathBuf>,
+
+    /// Output directory for patched files.
+    #[arg(short = 'o', long, value_name = "DIR", default_value = "replaced_output")]
+    pub output: PathBuf,
+
+    /// Preserve directory structure when using --folder (mirrors input tree).
+    #[arg(long, requires = "folder")]
+    pub preserve_structure: bool,
+
+    /// Recurse into subdirectories (with --folder).
+    #[arg(long, requires = "folder")]
+    pub recursive: bool,
+
+    /// Don't recurse into subdirectories (with --folder).
+    #[arg(long, conflicts_with = "recursive")]
+    pub no_recursive: bool,
+
+    /// Number of parallel workers.
+    #[arg(short = 'j', long, value_name = "N", default_value_t = num_cpus::get())]
+    pub jobs: usize,
+
+    /// Run sequentially (disable parallelism).
+    #[arg(long, conflicts_with = "jobs")]
+    pub no_parallel: bool,
+
+    /// Show what would be patched without writing.
+    #[arg(long)]
+    pub dry_run: bool,
+
+    /// Output results as JSON.
+    #[arg(long)]
+    pub json: bool,
+
+    /// Color mode for output.
+    #[arg(long, value_enum, default_value_t = ColorWhen::Auto)]
+    pub color: ColorWhen,
+
+    /// Suppress progress output (only errors).
+    #[arg(short = 'q', long, action = ArgAction::SetTrue)]
+    pub quiet: bool,
+
+    /// Enable debug logging.
+    #[arg(short = 'v', long, action = ArgAction::SetTrue)]
+    pub verbose: bool,
+}
+
+impl Args {
+    /// Compute effective recursive setting.
+    pub fn recursive(&self) -> bool {
+        self.recursive && !self.no_recursive
+    }
+
+    /// Compute effective parallel setting.
+    pub fn parallel(&self) -> bool {
+        !self.no_parallel
+    }
+
+    /// Validate args and return exit code on error.
+    pub fn validate(&self) -> Result<(), ExitCode> {
+        if self.name.is_empty() {
+            eprintln!("error: --name cannot be empty");
+            return Err(ExitCode::Usage);
+        }
+        if self.roll.is_empty() {
+            eprintln!("error: --roll cannot be empty");
+            return Err(ExitCode::Usage);
+        }
+        if self.folder.is_none() && self.files.is_empty() {
+            eprintln!("error: either --folder or --files must be provided");
+            return Err(ExitCode::Usage);
+        }
+        if self.jobs == 0 {
+            eprintln!("error: --jobs must be at least 1");
+            return Err(ExitCode::Usage);
+        }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn validate_ok() {
+        let args = Args {
+            name: "Test".into(),
+            roll: "123".into(),
+            folder: Some(".".into()),
+            files: vec![],
+            output: "out".into(),
+            recursive: true,
+            no_recursive: false,
+            jobs: 4,
+            no_parallel: false,
+            dry_run: false,
+            json: false,
+            color: ColorWhen::Auto,
+            quiet: false,
+            verbose: false,
+            preserve_structure: false,
+        };
+        assert!(args.validate().is_ok());
+    }
+
+    #[test]
+    fn validate_empty_name() {
+        let args = Args {
+            name: "".into(),
+            roll: "123".into(),
+            folder: Some(".".into()),
+            files: vec![],
+            output: "out".into(),
+            recursive: true,
+            no_recursive: false,
+            jobs: 4,
+            no_parallel: false,
+            dry_run: false,
+            json: false,
+            color: ColorWhen::Auto,
+            quiet: false,
+            verbose: false,
+            preserve_structure: false,
+        };
+        assert_eq!(args.validate(), Err(ExitCode::Usage));
+    }
+
+    #[test]
+    fn validate_no_input() {
+        let args = Args {
+            name: "Test".into(),
+            roll: "123".into(),
+            folder: None,
+            files: vec![],
+            output: "out".into(),
+            recursive: true,
+            no_recursive: false,
+            jobs: 4,
+            no_parallel: false,
+            dry_run: false,
+            json: false,
+            color: ColorWhen::Auto,
+            quiet: false,
+            verbose: false,
+            preserve_structure: false,
+        };
+        assert_eq!(args.validate(), Err(ExitCode::Usage));
+    }
+
+    #[test]
+    fn recursive_computed() {
+        let mut args = Args {
+            name: "Test".into(),
+            roll: "123".into(),
+            folder: Some(".".into()),
+            files: vec![],
+            output: "out".into(),
+            recursive: true,
+            no_recursive: false,
+            jobs: 4,
+            no_parallel: false,
+            dry_run: false,
+            preserve_structure: false,
+            json: false,
+            color: ColorWhen::Auto,
+            quiet: false,
+            verbose: false,
+        };
+        assert!(args.recursive());
+
+        args.no_recursive = true;
+        assert!(!args.recursive());
+    }
+}
