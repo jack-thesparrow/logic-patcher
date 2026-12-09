@@ -1,0 +1,27 @@
+name: Scheduled Harness
+
+on:
+  schedule:
+    - cron: '0 3 * * 1'  # Every Monday at 3 AM UTC
+  workflow_dispatch:  # Allow manual trigger
+
+jobs:
+  harness:
+    name: Weekly Differential Harness
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+      - name: Install Python dependencies
+        run: |
+          cd /home/rahul/.projects/logic-patcher
+          python3 -m pip install --user -e .
+      - name: Run differential harness
+        run: cargo run --release -p logic-patcher-harness -- -i assets/ --fail-on-unexpected
+      - name: Notify on failure
+        if: failure()
+        run: |
+          echo "Harness failed! Check workflow run."
+          exit 1

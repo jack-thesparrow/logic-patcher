@@ -2,6 +2,12 @@
 name = "logic-patcher-cli"
 version = "0.1.0"
 edition = "2024"
+description = "CLI for logic-patcher"
+license = "MIT"
+repository = "https://github.com/jack-thesparrow/logic-patcher"
+homepage = "https://github.com/jack-thesparrow/logic-patcher"
+categories = ["command-line-utilities", "file-format"]
+keywords = ["patcher", "logic", "student", "identity"]
 
 [dependencies]
 logic-patcher-core = {path = "../logic-patcher-core"}
