@@ -18,7 +18,16 @@ pub fn run(args: &crate::args::Args) -> Result<Summary, ExitCode> {
     let args = args.clone();
     args.validate()?;
 
-    let identity = StudentIdentity::new(args.name.clone(), args.roll.clone());
+    let name = args.name.clone().ok_or_else(|| {
+        eprintln!("error: --name is required");
+        ExitCode::Usage
+    })?;
+    let roll = args.roll.clone().ok_or_else(|| {
+        eprintln!("error: --roll is required");
+        ExitCode::Usage
+    })?;
+
+    let identity = StudentIdentity::new(name, roll);
     identity.validate().map_err(|e| {
         eprintln!("error: {e}");
         ExitCode::Error

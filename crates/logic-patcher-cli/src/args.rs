@@ -1,4 +1,4 @@
-use clap::{ArgAction, Parser, ValueEnum};
+use clap::{ArgAction, Parser, Subcommand, ValueEnum};
 use std::path::PathBuf;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -6,6 +6,19 @@ pub enum ColorWhen {
     Auto,
     Always,
     Never,
+}
+
+#[derive(Debug, Clone, Subcommand)]
+#[command(hide = true)]
+pub enum GenerateCmd {
+    /// Generate shell completions.
+    Completions {
+        /// Shell to generate completions for.
+        #[arg(value_enum)]
+        shell: clap_complete::Shell,
+    },
+    /// Generate man page.
+    Manpage,
 }
 
 /// Color configuration derived from CLI flags.
@@ -58,18 +71,20 @@ impl From<ExitCode> for i32 {
     logic-patcher --name \"Rahul Tudu\" --roll BT24CS001 --folder ./input
     logic-patcher -n \"Kaia\" -r BT24CS010 -f file1.logic -f file2.logic -o ./out
     logic-patcher --name Test --roll 123 --folder ./data --dry-run --json
-    logic-patcher -n A -r B --files *.logic --jobs 4 --color always",
-    arg_required_else_help = true
+    logic-patcher -n A -r B --files *.logic --jobs 4 --color always"
 )]
 #[derive(Clone)]
 pub struct Args {
-    /// Student name (required).
-    #[arg(short = 'n', long, required = true, value_name = "NAME")]
-    pub name: String,
+    #[command(subcommand)]
+    pub generate: Option<GenerateCmd>,
 
-    /// Roll number (required).
-    #[arg(short = 'r', long, required = true, value_name = "ROLL")]
-    pub roll: String,
+    /// Student name (required for patching).
+    #[arg(short = 'n', long, value_name = "NAME")]
+    pub name: Option<String>,
+
+    /// Roll number (required for patching).
+    #[arg(short = 'r', long, value_name = "ROLL")]
+    pub roll: Option<String>,
 
     /// Recursively scan directory for .logic files.
     #[arg(short = 'd', long, value_name = "DIR", conflicts_with = "files")]
@@ -137,11 +152,11 @@ impl Args {
 
     /// Validate args and return exit code on error.
     pub fn validate(&self) -> Result<(), ExitCode> {
-        if self.name.is_empty() {
+        if self.name.as_deref().map_or(true, |s| s.is_empty()) {
             eprintln!("error: --name cannot be empty");
             return Err(ExitCode::Usage);
         }
-        if self.roll.is_empty() {
+        if self.roll.as_deref().map_or(true, |s| s.is_empty()) {
             eprintln!("error: --roll cannot be empty");
             return Err(ExitCode::Usage);
         }
@@ -164,8 +179,9 @@ mod tests {
     #[test]
     fn validate_ok() {
         let args = Args {
-            name: "Test".into(),
-            roll: "123".into(),
+            generate: None,
+            name: Some("Test".into()),
+            roll: Some("123".into()),
             folder: Some(".".into()),
             files: vec![],
             output: "out".into(),
@@ -186,8 +202,9 @@ mod tests {
     #[test]
     fn validate_empty_name() {
         let args = Args {
-            name: "".into(),
-            roll: "123".into(),
+            generate: None,
+            name: Some("".into()),
+            roll: Some("123".into()),
             folder: Some(".".into()),
             files: vec![],
             output: "out".into(),
@@ -208,8 +225,9 @@ mod tests {
     #[test]
     fn validate_no_input() {
         let args = Args {
-            name: "Test".into(),
-            roll: "123".into(),
+            generate: None,
+            name: Some("Test".into()),
+            roll: Some("123".into()),
             folder: None,
             files: vec![],
             output: "out".into(),
@@ -230,8 +248,9 @@ mod tests {
     #[test]
     fn recursive_computed() {
         let mut args = Args {
-            name: "Test".into(),
-            roll: "123".into(),
+            generate: None,
+            name: Some("Test".into()),
+            roll: Some("123".into()),
             folder: Some(".".into()),
             files: vec![],
             output: "out".into(),
@@ -240,8 +259,8 @@ mod tests {
             jobs: 4,
             no_parallel: false,
             dry_run: false,
-            preserve_structure: false,
             json: false,
+            preserve_structure: false,
             color: ColorWhen::Auto,
             quiet: false,
             verbose: false,
