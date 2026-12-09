@@ -67,12 +67,27 @@ impl Event {
             Event::Progress { completed, total } => {
                 format!("[..] Progress: {}/{}", completed, total)
             }
-            Event::BytesProgress { path, bytes_read, bytes_total } => {
+            Event::BytesProgress {
+                path,
+                bytes_read,
+                bytes_total,
+            } => {
                 if *bytes_total > 0 {
                     let pct = (*bytes_read as f64 / *bytes_total as f64 * 100.0) as u64;
-                    format!("[..] {} {:.1}% ({}/{} bytes)", path.display(), pct, bytes_read, bytes_total)
+                    format!(
+                        "[..] {} {:.1}% ({}/{} bytes)",
+                        path.display(),
+                        pct,
+                        bytes_read,
+                        bytes_total
+                    )
                 } else {
-                    format!("[..] {} ({}/{} bytes)", path.display(), bytes_read, bytes_total)
+                    format!(
+                        "[..] {} ({}/{} bytes)",
+                        path.display(),
+                        bytes_read,
+                        bytes_total
+                    )
                 }
             }
             Event::Finished { changed, total } => {

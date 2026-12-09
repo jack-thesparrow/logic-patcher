@@ -32,7 +32,8 @@ pub const PREFIX_LEN: usize = 14;
 
 /// The **strict 20-byte anchor** matching Python's reference implementation:
 /// 14-byte prefix + exactly 6 bytes of TC_NULL (0x70) padding.
-pub const STRICT_ANCHOR: &[u8; 20] = b"sq\0~\0\x1f\xff\xff\xff\xff\xff\xff\xff\xff\x70\x70\x70\x70\x70\x70";
+pub const STRICT_ANCHOR: &[u8; 20] =
+    b"sq\0~\0\x1f\xff\xff\xff\xff\xff\xff\xff\xff\x70\x70\x70\x70\x70\x70";
 
 /// Length of the strict anchor in bytes.
 pub const STRICT_ANCHOR_LEN: usize = 20;

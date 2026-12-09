@@ -40,7 +40,10 @@ fn main() -> anyhow::Result<()> {
     let args = Args::parse();
 
     if !args.input_dir.exists() {
-        anyhow::bail!("Input directory does not exist: {}", args.input_dir.display());
+        anyhow::bail!(
+            "Input directory does not exist: {}",
+            args.input_dir.display()
+        );
     }
 
     let _success = run_harness(
@@ -49,7 +52,8 @@ fn main() -> anyhow::Result<()> {
         &args.name,
         &args.roll,
         args.json,
-    ).context("Harness execution failed")?;
+    )
+    .context("Harness execution failed")?;
 
     Ok(())
 }

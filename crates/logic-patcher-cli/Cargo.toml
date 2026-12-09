@@ -1,6 +1,6 @@
 [package]
 name = "logic-patcher-cli"
-version = "0.1.0"
+version = "2.0.0"
 edition = "2024"
 description = "CLI for logic-patcher"
 license = "MIT"
@@ -17,12 +17,28 @@ serde = {version = "1", features = ["derive"]}
 serde_json = "1"
 owo-colors = {version = "4", features = ["supports-colors"]}
 num_cpus = "1"
-atty = "0.2"
 clap_complete = "4"
 clap_mangen = "0.2"
 include_dir = "0.7"
 ctrlc = "3"
+toml = "0.8"
+indicatif = "0.17"
 
 [[bin]]
 name = "logic-patcher"
 path = "src/main.rs"
+
+[package.metadata.deb]
+maintainer = "Rahul Tudu <https://github.com/jack-thesparrow/logic-patcher>"
+copyright = "2025, Rahul Tudu"
+license-file = ["../../LICENSE", "0"]
+depends = "$auto"
+section = "utils"
+priority = "optional"
+assets = [
+    ["target/release/logic-patcher", "usr/bin/", "755"],
+    ["../../dist/completions/logic-patcher.bash", "usr/share/bash-completion/completions/logic-patcher", "644"],
+    ["../../dist/completions/_logic-patcher", "usr/share/zsh/vendor-completions/_logic-patcher", "644"],
+    ["../../dist/completions/logic-patcher.fish", "usr/share/fish/vendor_completions.d/logic-patcher.fish", "644"],
+    ["../../dist/man/logic-patcher.1", "usr/share/man/man1/logic-patcher.1", "644"],
+]

@@ -1,6 +1,6 @@
 [package]
 name = "logic-patcher-harness"
-version = "0.1.0"
+version = "2.0.0"
 edition = "2024"
 
 [dependencies]
@@ -10,7 +10,7 @@ anyhow = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tempfile = "3"
-walkdir = "3"
+walkdir = "2"
 
 [dev-dependencies]
 tempfile = "3"

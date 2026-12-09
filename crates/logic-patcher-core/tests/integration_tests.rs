@@ -46,9 +46,18 @@ fn integration_patches_real_logic_file() {
     // Copy a real .logic file from assets
     let copied = copy_fixture("exp 1/carry_look_ahead_adder.logic", input.path());
     eprintln!("Copied to: {}", copied.display());
-    eprintln!("Input dir contents: {:?}", std::fs::read_dir(input.path()).unwrap().collect::<Vec<_>>());
+    eprintln!(
+        "Input dir contents: {:?}",
+        std::fs::read_dir(input.path()).unwrap().collect::<Vec<_>>()
+    );
 
-    let source = Source::folder_with_config(input.path(), FolderConfig { recursive: false, follow_symlinks: false });
+    let source = Source::folder_with_config(
+        input.path(),
+        FolderConfig {
+            recursive: false,
+            follow_symlinks: false,
+        },
+    );
     let files = source.collect().unwrap();
     eprintln!("Files collected: {:?}", files);
 
@@ -81,7 +90,13 @@ fn integration_preserves_other_bytes() {
     let orig_data = read_binary(&orig_file).unwrap();
 
     let pipeline = Pipeline::new(
-        Source::folder_with_config(input.path(), FolderConfig { recursive: false, follow_symlinks: false }),
+        Source::folder_with_config(
+            input.path(),
+            FolderConfig {
+                recursive: false,
+                follow_symlinks: false,
+            },
+        ),
         output.path().to_path_buf(),
         StudentIdentity::new("Test Name".into(), "BT24CS999".into()),
     );
@@ -113,7 +128,10 @@ fn integration_preserves_other_bytes() {
     let orig_payload_end = orig_parsed.payload_start + orig_parsed.payload_len;
     let patched_payload_end = patched_parsed.payload_start + patched_parsed.payload_len;
 
-    assert_eq!(&orig_data[orig_payload_end..], &patched_data[patched_payload_end..]);
+    assert_eq!(
+        &orig_data[orig_payload_end..],
+        &patched_data[patched_payload_end..]
+    );
 }
 
 #[test]
@@ -125,7 +143,13 @@ fn integration_idempotent_patching() {
 
     // First patch
     let pipeline1 = Pipeline::new(
-        Source::folder_with_config(input.path(), FolderConfig { recursive: false, follow_symlinks: false }),
+        Source::folder_with_config(
+            input.path(),
+            FolderConfig {
+                recursive: false,
+                follow_symlinks: false,
+            },
+        ),
         output.path().to_path_buf(),
         StudentIdentity::new("Test Name".into(), "BT24CS999".into()),
     );
@@ -134,7 +158,13 @@ fn integration_idempotent_patching() {
 
     // Second patch with same identity (should be idempotent)
     let pipeline2 = Pipeline::new(
-        Source::folder_with_config(output.path(), FolderConfig { recursive: false, follow_symlinks: false }),
+        Source::folder_with_config(
+            output.path(),
+            FolderConfig {
+                recursive: false,
+                follow_symlinks: false,
+            },
+        ),
         output.path().join("out2"),
         StudentIdentity::new("Test Name".into(), "BT24CS999".into()),
     );
@@ -153,12 +183,21 @@ fn integration_collision_resolution() {
     fs::create_dir_all(&subdir1).unwrap();
     fs::create_dir_all(&subdir2).unwrap();
 
-    copy_fixture_to("exp 1/carry_look_ahead_adder.logic", subdir1.join("same.logic"));
+    copy_fixture_to(
+        "exp 1/carry_look_ahead_adder.logic",
+        subdir1.join("same.logic"),
+    );
     copy_fixture_to("exp 2/ripple_carry_adder.logic", subdir2.join("same.logic"));
 
     // Process with flat output (no preserve_structure)
     let pipeline = Pipeline::new(
-        Source::folder_with_config(input.path(), FolderConfig { recursive: true, follow_symlinks: false }),
+        Source::folder_with_config(
+            input.path(),
+            FolderConfig {
+                recursive: true,
+                follow_symlinks: false,
+            },
+        ),
         output.path().to_path_buf(),
         StudentIdentity::new("Test Name".into(), "BT24CS999".into()),
     );
@@ -166,11 +205,23 @@ fn integration_collision_resolution() {
 
     assert_eq!(outcomes.len(), 2);
     // Both should be patched with different output names
-    let names: Vec<_> = outcomes.iter()
-        .map(|o| o.destination().unwrap().file_name().unwrap().to_string_lossy().to_string())
+    let names: Vec<_> = outcomes
+        .iter()
+        .map(|o| {
+            o.destination()
+                .unwrap()
+                .file_name()
+                .unwrap()
+                .to_string_lossy()
+                .to_string()
+        })
         .collect();
     assert!(names.contains(&"same.logic".to_string()));
-    assert!(names.iter().any(|n| n.starts_with("same_") && n.ends_with(".logic")));
+    assert!(
+        names
+            .iter()
+            .any(|n| n.starts_with("same_") && n.ends_with(".logic"))
+    );
 }
 
 #[test]
@@ -181,21 +232,42 @@ fn integration_preserve_structure() {
     let subdir = input.path().join("nested");
     fs::create_dir_all(&subdir).unwrap();
 
-    copy_fixture_to("exp 1/carry_look_ahead_adder.logic", input.path().join("top.logic"));
-    copy_fixture_to("exp 2/ripple_carry_adder.logic", subdir.join("nested.logic"));
+    copy_fixture_to(
+        "exp 1/carry_look_ahead_adder.logic",
+        input.path().join("top.logic"),
+    );
+    copy_fixture_to(
+        "exp 2/ripple_carry_adder.logic",
+        subdir.join("nested.logic"),
+    );
 
     let pipeline = Pipeline::new(
-        Source::folder_with_config(input.path(), FolderConfig { recursive: true, follow_symlinks: false }),
+        Source::folder_with_config(
+            input.path(),
+            FolderConfig {
+                recursive: true,
+                follow_symlinks: false,
+            },
+        ),
         output.path().to_path_buf(),
         StudentIdentity::new("Test Name".into(), "BT24CS999".into()),
-    ).with_preserve_structure(true, Some(input.path().to_path_buf()));
+    )
+    .with_preserve_structure(true, Some(input.path().to_path_buf()));
 
     let outcomes = pipeline.run_with_outcomes().unwrap();
 
     assert_eq!(outcomes.len(), 2);
-    let paths: Vec<_> = outcomes.iter().map(|o| o.destination().unwrap().clone()).collect();
+    let paths: Vec<_> = outcomes
+        .iter()
+        .map(|o| o.destination().unwrap().clone())
+        .collect();
     assert!(paths.iter().any(|p| p.ends_with("top.logic")));
-    assert!(paths.iter().any(|p| p.to_string_lossy().ends_with("nested/nested.logic") || p.to_string_lossy().ends_with("nested\\nested.logic")));
+    assert!(
+        paths
+            .iter()
+            .any(|p| p.to_string_lossy().ends_with("nested/nested.logic")
+                || p.to_string_lossy().ends_with("nested\\nested.logic"))
+    );
 }
 
 #[test]
@@ -206,16 +278,32 @@ fn integration_symlink_rejection() {
         let input = tempdir().unwrap();
         let output = tempdir().unwrap();
 
-        copy_fixture_to("exp 1/carry_look_ahead_adder.logic", input.path().join("real.logic"));
+        copy_fixture_to(
+            "exp 1/carry_look_ahead_adder.logic",
+            input.path().join("real.logic"),
+        );
 
         // Create a symlink to a file outside the input directory
         let target = tempdir().unwrap();
-        copy_fixture_to("exp 2/ripple_carry_adder.logic", target.path().join("target.logic"));
-        symlink(target.path().join("target.logic"), input.path().join("link.logic")).unwrap();
+        copy_fixture_to(
+            "exp 2/ripple_carry_adder.logic",
+            target.path().join("target.logic"),
+        );
+        symlink(
+            target.path().join("target.logic"),
+            input.path().join("link.logic"),
+        )
+        .unwrap();
 
         // Default: reject symlinks
         let pipeline = Pipeline::new(
-            Source::folder_with_config(input.path(), FolderConfig { recursive: false, follow_symlinks: false }),
+            Source::folder_with_config(
+                input.path(),
+                FolderConfig {
+                    recursive: false,
+                    follow_symlinks: false,
+                },
+            ),
             output.path().to_path_buf(),
             StudentIdentity::new("Test Name".into(), "BT24CS999".into()),
         );
@@ -235,15 +323,31 @@ fn integration_symlink_following() {
         let input = tempdir().unwrap();
         let output = tempdir().unwrap();
 
-        copy_fixture_to("exp 1/carry_look_ahead_adder.logic", input.path().join("real.logic"));
+        copy_fixture_to(
+            "exp 1/carry_look_ahead_adder.logic",
+            input.path().join("real.logic"),
+        );
 
         let target = tempdir().unwrap();
-        copy_fixture_to("exp 2/ripple_carry_adder.logic", target.path().join("target.logic"));
-        symlink(target.path().join("target.logic"), input.path().join("link.logic")).unwrap();
+        copy_fixture_to(
+            "exp 2/ripple_carry_adder.logic",
+            target.path().join("target.logic"),
+        );
+        symlink(
+            target.path().join("target.logic"),
+            input.path().join("link.logic"),
+        )
+        .unwrap();
 
         // With follow_symlinks: true
         let pipeline = Pipeline::new(
-            Source::folder_with_config(input.path(), FolderConfig { recursive: false, follow_symlinks: true }),
+            Source::folder_with_config(
+                input.path(),
+                FolderConfig {
+                    recursive: false,
+                    follow_symlinks: true,
+                },
+            ),
             output.path().to_path_buf(),
             StudentIdentity::new("Test Name".into(), "BT24CS999".into()),
         );
@@ -258,7 +362,10 @@ fn integration_symlink_following() {
 fn integration_in_place_with_backup() {
     let input = tempdir().unwrap();
 
-    copy_fixture_to("exp 1/carry_look_ahead_adder.logic", input.path().join("test.logic"));
+    copy_fixture_to(
+        "exp 1/carry_look_ahead_adder.logic",
+        input.path().join("test.logic"),
+    );
 
     // Read original
     let orig_file = input.path().join("test.logic");
@@ -267,10 +374,17 @@ fn integration_in_place_with_backup() {
 
     // Run in-place
     let pipeline = Pipeline::new(
-        Source::folder_with_config(input.path(), FolderConfig { recursive: false, follow_symlinks: false }),
+        Source::folder_with_config(
+            input.path(),
+            FolderConfig {
+                recursive: false,
+                follow_symlinks: false,
+            },
+        ),
         input.path().to_path_buf(), // ignored for in-place
         StudentIdentity::new("Test Name".into(), "BT24CS999".into()),
-    ).with_in_place(true, None, true); // force = true to skip prompt
+    )
+    .with_in_place(true, None, true); // force = true to skip prompt
 
     let outcomes = pipeline.run_with_outcomes().unwrap();
 
@@ -279,7 +393,11 @@ fn integration_in_place_with_backup() {
 
     // Check backup was created
     let entries: Vec<_> = fs::read_dir(input.path()).unwrap().collect();
-    let bak_files: Vec<_> = entries.iter().filter_map(|e| e.as_ref().ok()).filter(|e| e.path().extension().map(|x| x == "bak").unwrap_or(false)).collect();
+    let bak_files: Vec<_> = entries
+        .iter()
+        .filter_map(|e| e.as_ref().ok())
+        .filter(|e| e.path().extension().map(|x| x == "bak").unwrap_or(false))
+        .collect();
     assert_eq!(bak_files.len(), 1);
 
     // Check file was patched
@@ -299,7 +417,10 @@ fn integration_output_dir_pruning() {
     let input = tempdir().unwrap();
     let output = tempdir().unwrap();
 
-    copy_fixture_to("exp 1/carry_look_ahead_adder.logic", input.path().join("test.logic"));
+    copy_fixture_to(
+        "exp 1/carry_look_ahead_adder.logic",
+        input.path().join("test.logic"),
+    );
 
     // Create a nested replaced_output directory with a .logic file
     let stale = input.path().join("replaced_output");
@@ -307,7 +428,13 @@ fn integration_output_dir_pruning() {
     copy_fixture_to("exp 2/ripple_carry_adder.logic", stale.join("stale.logic"));
 
     let pipeline = Pipeline::new(
-        Source::folder_with_config(input.path(), FolderConfig { recursive: true, follow_symlinks: false }),
+        Source::folder_with_config(
+            input.path(),
+            FolderConfig {
+                recursive: true,
+                follow_symlinks: false,
+            },
+        ),
         output.path().to_path_buf(),
         StudentIdentity::new("Test Name".into(), "BT24CS999".into()),
     );
@@ -349,7 +476,13 @@ fn integration_lowercase_logic_extension_only() {
     fs::write(&file_mixed, &data).unwrap();
 
     let pipeline = Pipeline::new(
-        Source::folder_with_config(input.path(), FolderConfig { recursive: false, follow_symlinks: false }),
+        Source::folder_with_config(
+            input.path(),
+            FolderConfig {
+                recursive: false,
+                follow_symlinks: false,
+            },
+        ),
         output.path().to_path_buf(),
         StudentIdentity::new("Test Name".into(), "BT24CS999".into()),
     );
@@ -390,7 +523,13 @@ fn integration_multiple_anchors_first_only() {
     fs::write(input.path().join("double_anchor.logic"), &data).unwrap();
 
     let pipeline = Pipeline::new(
-        Source::folder_with_config(input.path(), FolderConfig { recursive: false, follow_symlinks: false }),
+        Source::folder_with_config(
+            input.path(),
+            FolderConfig {
+                recursive: false,
+                follow_symlinks: false,
+            },
+        ),
         output.path().to_path_buf(),
         StudentIdentity::new("New Name".into(), "BT24CS999".into()),
     );
@@ -427,7 +566,13 @@ fn integration_unicode_names() {
     fs::write(input.path().join("unicode.logic"), &data).unwrap();
 
     let pipeline = Pipeline::new(
-        Source::folder_with_config(input.path(), FolderConfig { recursive: false, follow_symlinks: false }),
+        Source::folder_with_config(
+            input.path(),
+            FolderConfig {
+                recursive: false,
+                follow_symlinks: false,
+            },
+        ),
         output.path().to_path_buf(),
         StudentIdentity::new("José María".into(), "BT24CS999".into()),
     );
@@ -464,7 +609,13 @@ fn integration_supplementary_chars() {
     fs::write(input.path().join("emoji.logic"), &data).unwrap();
 
     let pipeline = Pipeline::new(
-        Source::folder_with_config(input.path(), FolderConfig { recursive: false, follow_symlinks: false }),
+        Source::folder_with_config(
+            input.path(),
+            FolderConfig {
+                recursive: false,
+                follow_symlinks: false,
+            },
+        ),
         output.path().to_path_buf(),
         StudentIdentity::new("Student 😀".into(), "BT24CS999".into()),
     );
@@ -503,7 +654,13 @@ fn integration_long_name_validation() {
     let identity = StudentIdentity::new(long_name, "BT24CS999".into());
 
     let pipeline = Pipeline::new(
-        Source::folder_with_config(input.path(), FolderConfig { recursive: false, follow_symlinks: false }),
+        Source::folder_with_config(
+            input.path(),
+            FolderConfig {
+                recursive: false,
+                follow_symlinks: false,
+            },
+        ),
         output.path().to_path_buf(),
         identity,
     );

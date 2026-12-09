@@ -102,7 +102,10 @@ impl FileOutcome {
 
     /// Returns true if the file was skipped for any reason.
     pub fn is_skipped(&self) -> bool {
-        matches!(self, FileOutcome::Skipped { .. } | FileOutcome::AlreadyCurrent { .. })
+        matches!(
+            self,
+            FileOutcome::Skipped { .. } | FileOutcome::AlreadyCurrent { .. }
+        )
     }
 
     /// Returns true if the file errored.
@@ -118,8 +121,15 @@ impl FileOutcome {
     /// Returns a human-readable summary line.
     pub fn as_log_line(&self) -> String {
         match self {
-            FileOutcome::Patched { source, identity, .. } => {
-                format!("[OK] {} -> {} {}", source.display(), identity.name, identity.roll)
+            FileOutcome::Patched {
+                source, identity, ..
+            } => {
+                format!(
+                    "[OK] {} -> {} {}",
+                    source.display(),
+                    identity.name,
+                    identity.roll
+                )
             }
             FileOutcome::Skipped { source, reason } => {
                 format!("[--] {} ({})", source.display(), reason)
@@ -246,36 +256,46 @@ mod tests {
 
     #[test]
     fn outcome_predicates() {
-        assert!(FileOutcome::Patched {
-            source: PathBuf::new(),
-            destination: PathBuf::new(),
-            identity: StudentIdentity::new("a".into(), "b".into()),
-        }
-        .is_changed());
+        assert!(
+            FileOutcome::Patched {
+                source: PathBuf::new(),
+                destination: PathBuf::new(),
+                identity: StudentIdentity::new("a".into(), "b".into()),
+            }
+            .is_changed()
+        );
 
-        assert!(FileOutcome::Skipped {
-            source: PathBuf::new(),
-            reason: SkipReason::AnchorNotFound,
-        }
-        .is_skipped());
+        assert!(
+            FileOutcome::Skipped {
+                source: PathBuf::new(),
+                reason: SkipReason::AnchorNotFound,
+            }
+            .is_skipped()
+        );
 
-        assert!(FileOutcome::AlreadyCurrent {
-            source: PathBuf::new(),
-            destination: PathBuf::new(),
-        }
-        .is_skipped());
+        assert!(
+            FileOutcome::AlreadyCurrent {
+                source: PathBuf::new(),
+                destination: PathBuf::new(),
+            }
+            .is_skipped()
+        );
 
-        assert!(FileOutcome::Failed {
-            source: PathBuf::new(),
-            error: "oops".into(),
-        }
-        .is_failed());
+        assert!(
+            FileOutcome::Failed {
+                source: PathBuf::new(),
+                error: "oops".into(),
+            }
+            .is_failed()
+        );
 
-        assert!(FileOutcome::Cancelled {
-            source: PathBuf::new(),
-            reason: "cancelled".into(),
-        }
-        .is_cancelled());
+        assert!(
+            FileOutcome::Cancelled {
+                source: PathBuf::new(),
+                reason: "cancelled".into(),
+            }
+            .is_cancelled()
+        );
     }
 
     #[test]

@@ -1,8 +1,13 @@
 use crate::args::ExitCode;
-use logic_patcher_core::{CancelToken, Event, FolderConfig, Pipeline, Source, StudentIdentity, Summary};
+use indicatif::{ProgressBar, ProgressStyle};
+use logic_patcher_core::{
+    CancelToken, Event, FolderConfig, Pipeline, Source, StudentIdentity, Summary,
+};
 use owo_colors::OwoColorize;
 use serde::{Deserialize, Serialize};
+use std::io::{IsTerminal, Write};
 use std::path::{Path, PathBuf};
+use std::process::{Command as ProcessCommand, Stdio};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
@@ -49,6 +54,8 @@ pub fn run(args: &crate::args::Args) -> Result<Summary, ExitCode> {
     let json_results = Arc::new(Mutex::new(Vec::new()));
     let json_enabled = args.json;
     let quiet = args.quiet;
+    let show_progress = !json_enabled && !quiet && std::io::stderr().is_terminal();
+    let progress_bar: Arc<Mutex<Option<ProgressBar>>> = Arc::new(Mutex::new(None));
     let output_dir = expand_tilde(&args.output);
     let cancel = CancelToken::default();
     let interrupt_cancel = cancel.clone();
@@ -67,13 +74,51 @@ pub fn run(args: &crate::args::Args) -> Result<Summary, ExitCode> {
         .with_event_handler({
             let json_results = json_results.clone();
             let output_dir = output_dir.clone();
+            let progress_bar = progress_bar.clone();
             move |e| {
                 if json_enabled {
                     json_results
                         .lock()
                         .unwrap()
                         .push(event_to_json(e, &output_dir));
-                } else if !quiet {
+                    return;
+                }
+                if show_progress {
+                    let mut guard = progress_bar.lock().unwrap();
+                    match &e {
+                        Event::Started { total_files } => {
+                            let pb = ProgressBar::new(*total_files as u64);
+                            pb.set_style(
+                                ProgressStyle::with_template(
+                                    "{spinner:.cyan} [{bar:30.cyan/blue}] {pos}/{len} ({eta})",
+                                )
+                                .unwrap_or_else(|_| ProgressStyle::default_bar())
+                                .progress_chars("#>-"),
+                            );
+                            *guard = Some(pb);
+                        }
+                        Event::Progress { completed, .. } => {
+                            if let Some(pb) = guard.as_ref() {
+                                pb.set_position(*completed as u64);
+                            }
+                        }
+                        Event::Finished { .. } => {
+                            if let Some(pb) = guard.take() {
+                                pb.finish_and_clear();
+                            }
+                        }
+                        Event::FilePatched { .. }
+                        | Event::FileSkipped { .. }
+                        | Event::FileError { .. } => {
+                            if let Some(pb) = guard.as_ref() {
+                                pb.println(format_event(&e));
+                                return;
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                if !quiet && !matches!(e, Event::Progress { .. } | Event::BytesProgress { .. }) {
                     print_event(&e);
                 }
             }
@@ -91,6 +136,12 @@ pub fn run(args: &crate::args::Args) -> Result<Summary, ExitCode> {
         print_json_summary(&summary, elapsed, &results);
     } else if !args.quiet {
         print_final_summary(&summary, elapsed);
+    }
+
+    if let Some(hook_cmd) = &args.post_hook
+        && let Err(err) = run_post_hook(hook_cmd, &summary, elapsed)
+    {
+        eprintln!("warning: post-hook failed: {err}");
     }
 
     determine_exit_code(&summary)
@@ -161,18 +212,55 @@ fn event_to_json(event: Event, output_dir: &std::path::Path) -> serde_json::Valu
     }
 }
 
-fn print_event(event: &Event) {
+fn format_event(event: &Event) -> String {
     let line = event.as_log_line();
     match event {
-        Event::FilePatched { .. } => println!("{}", line.green()),
-        Event::FileSkipped { .. } => println!("{}", line.yellow()),
-        Event::FileError { .. } => println!("{}", line.red()),
+        Event::FilePatched { .. } => format!("{}", line.green()),
+        Event::FileSkipped { .. } => format!("{}", line.yellow()),
+        Event::FileError { .. } => format!("{}", line.red()),
         Event::Started { .. } | Event::Progress { .. } | Event::Finished { .. } => {
-            println!("{}", line.blue())
+            format!("{}", line.blue())
         }
-        Event::FileStarted { .. } => println!("{}", line),
-        _ => println!("{}", line),
+        _ => line,
     }
+}
+
+fn print_event(event: &Event) {
+    println!("{}", format_event(event));
+}
+
+fn run_post_hook(cmd: &str, summary: &Summary, elapsed_ms: u64) -> Result<(), String> {
+    let payload = serde_json::to_string(&JsonSummary {
+        changed: summary.changed,
+        total: summary.total,
+        skipped: summary.skipped,
+        errors: summary.errors,
+        elapsed_ms,
+    })
+    .map_err(|e| e.to_string())?;
+
+    let mut child = if cfg!(windows) {
+        ProcessCommand::new("cmd")
+            .args(["/C", cmd])
+            .stdin(Stdio::piped())
+            .spawn()
+    } else {
+        ProcessCommand::new("sh")
+            .args(["-c", cmd])
+            .stdin(Stdio::piped())
+            .spawn()
+    }
+    .map_err(|e| e.to_string())?;
+
+    if let Some(mut stdin) = child.stdin.take() {
+        let _ = stdin.write_all(payload.as_bytes());
+    }
+
+    let status = child.wait().map_err(|e| e.to_string())?;
+    if !status.success() {
+        return Err(format!("exited with status {status}"));
+    }
+    Ok(())
 }
 
 fn print_final_summary(summary: &Summary, elapsed_ms: u64) {

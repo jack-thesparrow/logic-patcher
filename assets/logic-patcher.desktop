@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Logic Patcher
+Comment=Patch student identity in .logic files
+Exec=logic-patcher-gui
+Icon=logic-patcher
+Terminal=false
+Categories=Utility;Development;
+Keywords=logic;patcher;student;

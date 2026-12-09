@@ -1,13 +1,13 @@
 [package]
 name = "logic-patcher-core"
-version = "0.1.0"
+version = "2.0.0"
 edition = "2024"
 
 [dependencies]
 thiserror = "2"
 memchr = {version = "2", optional = true}
 rayon = {version = "1", optional = true}
-walkdir = "3"
+walkdir = "2"
 tempfile = "3"
 
 [target.'cfg(windows)'.dependencies]

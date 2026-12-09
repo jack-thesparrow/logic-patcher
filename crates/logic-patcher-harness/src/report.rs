@@ -22,7 +22,10 @@ pub struct ComparisonReport {
 }
 
 impl ComparisonReport {
-    pub fn from_results(results: Vec<(String, crate::divergences::ComparisonResult)>, _elapsed_ms: u64) -> Self {
+    pub fn from_results(
+        results: Vec<(String, crate::divergences::ComparisonResult)>,
+        _elapsed_ms: u64,
+    ) -> Self {
         let mut matched = 0;
         let mut expected = 0;
         let mut unexpected = 0;
@@ -32,9 +35,7 @@ impl ComparisonReport {
 
         for (file, result) in results {
             let (status, reason) = match &result {
-                crate::divergences::ComparisonResult::Match => {
-                    ("MATCH", None)
-                }
+                crate::divergences::ComparisonResult::Match => ("MATCH", None),
                 crate::divergences::ComparisonResult::ExpectedDivergence { reason } => {
                     ("EXPECTED_DIVERGENCE", Some(reason.clone()))
                 }

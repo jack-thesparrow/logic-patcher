@@ -39,12 +39,21 @@ pub fn atomic_write(path: &Path, data: &[u8]) -> Result<()> {
     // We need to handle the case where the destination already exists.
     #[cfg(windows)]
     {
-        use std::os::windows::ffi::OsStrExt;
         use std::ffi::OsStr;
+        use std::os::windows::ffi::OsStrExt;
         use std::ptr;
 
-        let dst_path = path.as_os_str().encode_wide().chain(Some(0)).collect::<Vec<u16>>();
-        let tmp_path = tmp.path().as_os_str().encode_wide().chain(Some(0)).collect::<Vec<u16>>();
+        let dst_path = path
+            .as_os_str()
+            .encode_wide()
+            .chain(Some(0))
+            .collect::<Vec<u16>>();
+        let tmp_path = tmp
+            .path()
+            .as_os_str()
+            .encode_wide()
+            .chain(Some(0))
+            .collect::<Vec<u16>>();
 
         // MOVEFILE_REPLACE_EXISTING = 0x1
         // MOVEFILE_WRITE_THROUGH = 0x8

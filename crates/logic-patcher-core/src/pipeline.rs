@@ -15,7 +15,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{
     Arc,
-    atomic::{AtomicBool, Ordering},
+    atomic::{AtomicBool, AtomicUsize, Ordering},
 };
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -105,7 +105,12 @@ impl Pipeline {
     }
 
     /// Enable in-place modification with backup.
-    pub fn with_in_place(mut self, enabled: bool, backup_dir: Option<PathBuf>, force: bool) -> Self {
+    pub fn with_in_place(
+        mut self,
+        enabled: bool,
+        backup_dir: Option<PathBuf>,
+        force: bool,
+    ) -> Self {
         self.in_place = InPlaceConfig {
             enabled,
             backup_dir,
@@ -195,6 +200,19 @@ impl Pipeline {
             unique_destinations(&files, &self.out_dir)?
         };
 
+        let completed_count = AtomicUsize::new(0);
+        let process_and_emit = |(index, (src, dst)): (usize, &(PathBuf, PathBuf))| {
+            self.emit(Event::FileStarted {
+                path: src.clone(),
+                index: index + 1,
+                total,
+            });
+            let outcome = self.process_one(src, dst);
+            let completed = completed_count.fetch_add(1, Ordering::Relaxed) + 1;
+            self.emit_outcome_events(&outcome, completed, total);
+            outcome
+        };
+
         let outcomes = if self.parallel {
             use rayon::prelude::*;
             let workers = self.workers.unwrap_or_else(default_workers);
@@ -205,64 +223,15 @@ impl Pipeline {
                 .install(|| {
                     mappings
                         .par_iter()
-                        .map(|(src, dst)| self.process_one(src, dst))
+                        .enumerate()
+                        .map(process_and_emit)
                         .collect::<Vec<_>>()
                 })
         } else {
-            mappings
-                .iter()
-                .map(|(src, dst)| self.process_one(src, dst))
-                .collect()
+            mappings.iter().enumerate().map(process_and_emit).collect()
         };
 
         let summary = OutcomeSummary::from_outcomes(&outcomes);
-
-        // Emit events in deterministic order (sorted by source path)
-        for (index, outcome) in outcomes.iter().enumerate() {
-            self.emit(Event::FileStarted {
-                path: outcome.source().clone(),
-                index: index + 1,
-                total,
-            });
-
-            match outcome {
-                FileOutcome::Patched { source, identity, .. } => {
-                    self.emit(Event::FilePatched {
-                        path: source.clone(),
-                        identity: identity.clone(),
-                    });
-                }
-                FileOutcome::Skipped { source, reason } => {
-                    self.emit(Event::FileSkipped {
-                        path: source.clone(),
-                        reason: reason.to_string(),
-                    });
-                }
-                FileOutcome::AlreadyCurrent { source, .. } => {
-                    self.emit(Event::FileSkipped {
-                        path: source.clone(),
-                        reason: "already has the requested identity".into(),
-                    });
-                }
-                FileOutcome::Failed { source, error } => {
-                    self.emit(Event::FileError {
-                        path: source.clone(),
-                        error: error.clone(),
-                    });
-                }
-                FileOutcome::Cancelled { source, reason } => {
-                    self.emit(Event::FileSkipped {
-                        path: source.clone(),
-                        reason: reason.clone(),
-                    });
-                }
-            }
-
-            self.emit(Event::Progress {
-                completed: index + 1,
-                total,
-            });
-        }
 
         self.emit(Event::Finished {
             changed: summary.changed,
@@ -270,6 +239,46 @@ impl Pipeline {
         });
 
         Ok(outcomes)
+    }
+
+    /// Emit outcome and progress events for a single completed file.
+    fn emit_outcome_events(&self, outcome: &FileOutcome, completed: usize, total: usize) {
+        match outcome {
+            FileOutcome::Patched {
+                source, identity, ..
+            } => {
+                self.emit(Event::FilePatched {
+                    path: source.clone(),
+                    identity: identity.clone(),
+                });
+            }
+            FileOutcome::Skipped { source, reason } => {
+                self.emit(Event::FileSkipped {
+                    path: source.clone(),
+                    reason: reason.to_string(),
+                });
+            }
+            FileOutcome::AlreadyCurrent { source, .. } => {
+                self.emit(Event::FileSkipped {
+                    path: source.clone(),
+                    reason: "already has the requested identity".into(),
+                });
+            }
+            FileOutcome::Failed { source, error } => {
+                self.emit(Event::FileError {
+                    path: source.clone(),
+                    error: error.clone(),
+                });
+            }
+            FileOutcome::Cancelled { source, reason } => {
+                self.emit(Event::FileSkipped {
+                    path: source.clone(),
+                    reason: reason.clone(),
+                });
+            }
+        }
+
+        self.emit(Event::Progress { completed, total });
     }
 
     fn process_one(&self, src: &Path, dst: &Path) -> FileOutcome {
@@ -442,7 +451,9 @@ impl Pipeline {
         let mut input = String::new();
         io::stdin().read_line(&mut input)?;
         if !input.trim().eq_ignore_ascii_case("y") {
-            return Err(Error::Pipeline("in-place modification cancelled by user".into()));
+            return Err(Error::Pipeline(
+                "in-place modification cancelled by user".into(),
+            ));
         }
         Ok(())
     }
@@ -470,9 +481,11 @@ impl Pipeline {
         let stem = src.file_stem().and_then(|s| s.to_str()).unwrap_or("backup");
         let backup_name = format!("{}.{}.bak", stem, timestamp);
 
-        let backup_dir = self.in_place.backup_dir.clone().unwrap_or_else(|| {
-            src.parent().unwrap_or_else(|| Path::new(".")).to_path_buf()
-        });
+        let backup_dir = self
+            .in_place
+            .backup_dir
+            .clone()
+            .unwrap_or_else(|| src.parent().unwrap_or_else(|| Path::new(".")).to_path_buf());
 
         let backup_path = backup_dir.join(backup_name);
 
@@ -607,5 +620,40 @@ mod tests {
         // First file (New_*) is AlreadyCurrent, second (Old_*) is Patched
         assert!(outcomes[0].is_skipped()); // New -> New (AlreadyCurrent)
         assert!(outcomes[1].is_changed()); // Old -> New
+    }
+
+    #[test]
+    fn pipeline_emits_live_progress_events() {
+        use std::sync::Mutex;
+
+        let input = tempdir().unwrap();
+        let output = tempdir().unwrap();
+        make_logic_file(input.path(), "One", "BT24CS001");
+        make_logic_file(input.path(), "Two", "BT24CS002");
+        make_logic_file(input.path(), "Three", "BT24CS003");
+
+        let progress_steps = Arc::new(Mutex::new(Vec::new()));
+        let progress_clone = Arc::clone(&progress_steps);
+
+        let pipeline = Pipeline::new(
+            Source::folder(input.path()),
+            output.path().to_path_buf(),
+            StudentIdentity::new("Updated".into(), "BT24CS999".into()),
+        )
+        .with_parallel(true)
+        .with_workers(2)
+        .with_event_handler(move |event| {
+            if let Event::Progress { completed, total } = event {
+                progress_clone.lock().unwrap().push((completed, total));
+            }
+        });
+
+        let summary = pipeline.run().unwrap();
+        assert_eq!(summary.total, 3);
+        assert_eq!(summary.changed, 3);
+
+        let mut steps = progress_steps.lock().unwrap().clone();
+        steps.sort_unstable();
+        assert_eq!(steps, vec![(1, 3), (2, 3), (3, 3)]);
     }
 }

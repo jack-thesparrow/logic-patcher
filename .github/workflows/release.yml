@@ -10,13 +10,19 @@ permissions:
   packages: write
 
 jobs:
-  release:
-    name: Create Release
+  build-linux:
+    name: Linux (.deb + binary)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
+
+      - name: Install GPUI & GUI system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libxkbcommon-dev libxkbcommon-x11-dev \
+            libxcb1-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
+            libwayland-dev libvulkan-dev libfontconfig1-dev
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@master
@@ -32,34 +38,83 @@ jobs:
       - name: Run tests
         run: cargo test --workspace --release --all-features
 
+      - name: Generate shell completions and manpage
+        run: |
+          mkdir -p dist/completions dist/man
+          ./target/release/logic-patcher generate completions bash > dist/completions/logic-patcher.bash
+          ./target/release/logic-patcher generate completions zsh > dist/completions/_logic-patcher
+          ./target/release/logic-patcher generate completions fish > dist/completions/logic-patcher.fish
+          ./target/release/logic-patcher generate completions powershell > dist/completions/_logic-patcher.ps1
+          ./target/release/logic-patcher generate manpage > dist/man/logic-patcher.1
+
+      - name: Build Debian packages
+        run: |
+          cargo install cargo-deb --locked
+          cargo deb -p logic-patcher-cli --no-build -o dist/
+          cargo deb -p logic-patcher-gui --no-build -o dist/
+
+      - name: Upload Linux artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-artifacts
+          path: dist/*
+
+  build-windows:
+    name: Windows (portable .exe)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust
+        uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: stable
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Build release
+        run: cargo build --workspace --release --all-features
+
+      - name: Run tests
+        run: cargo test --workspace --release --all-features
+
+      - name: Collect portable Windows binaries
+        shell: bash
+        run: |
+          mkdir -p dist
+          cp target/release/logic-patcher.exe dist/logic-patcher-windows-x86_64.exe
+          cp target/release/logic-patcher-gui.exe dist/logic-patcher-gui-windows-x86_64.exe
+
+      - name: Upload Windows artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-artifacts
+          path: dist/*
+
+  release:
+    name: Publish GitHub Release
+    needs: [build-linux, build-windows]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
       - name: Get version
         id: version
         run: |
           TAG=${GITHUB_REF#refs/tags/v}
           echo "version=$TAG" >> $GITHUB_OUTPUT
 
-      - name: Create release artifacts
-        run: |
-          mkdir -p dist
-          # Linux binaries
-          cp target/release/logic-patcher dist/logic-patcher-linux-x86_64
-          # Windows binary (if cross-compiled)
-          # cp target/x86_64-pc-windows-msvc/release/logic-patcher.exe dist/logic-patcher-windows-x86_64.exe
-          # macOS binary (if cross-compiled)
-          # cp target/x86_64-apple-darwin/release/logic-patcher dist/logic-patcher-macos-x86_64
-
       - name: Create GitHub Release
-        uses: softprops/action-gh-release@v1
+        uses: softprops/action-gh-release@v2
         with:
           tag_name: v${{steps.version.outputs.version}}
           name: Logic Patcher v${{steps.version.outputs.version}}
           files: |
-            dist/*
+            artifacts/**/*
           generate_release_notes: true
         env:
           GITHUB_TOKEN: ${{secrets.GITHUB_TOKEN}}
-
-      - name: Publish to crates.io
-        run: cargo publish --workspace --allow-dirty
-        env:
-          CARGO_REGISTRY_TOKEN: ${{secrets.CARGO_REGISTRY_TOKEN}}

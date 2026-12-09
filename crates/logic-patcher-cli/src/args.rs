@@ -1,4 +1,5 @@
 use clap::{ArgAction, Parser, Subcommand, ValueEnum};
+use std::io::IsTerminal;
 use std::path::PathBuf;
 
 fn default_jobs() -> usize {
@@ -15,7 +16,6 @@ pub enum ColorWhen {
 #[derive(Debug, Clone, Subcommand)]
 pub enum Command {
     /// Generate shell completions or man page.
-    #[command(hide = true)]
     Generate {
         #[command(subcommand)]
         cmd: GenerateCmd,
@@ -77,7 +77,6 @@ pub enum Command {
 }
 
 #[derive(Debug, Clone, Subcommand)]
-#[command(hide = true)]
 pub enum GenerateCmd {
     /// Generate shell completions.
     Completions {
@@ -98,7 +97,7 @@ pub struct ColorConfig {
 impl ColorConfig {
     pub fn from_when(when: ColorWhen) -> Self {
         let enabled = match when {
-            ColorWhen::Auto => atty::is(atty::Stream::Stdout),
+            ColorWhen::Auto => std::io::stdout().is_terminal(),
             ColorWhen::Always => true,
             ColorWhen::Never => false,
         };
@@ -227,6 +226,10 @@ pub struct Args {
     /// Enable debug logging.
     #[arg(short = 'v', long, action = ArgAction::SetTrue)]
     pub verbose: bool,
+
+    /// Optional command to run after patching finishes (receives JSON summary on stdin).
+    #[arg(long, value_name = "CMD")]
+    pub post_hook: Option<String>,
 }
 
 impl Args {
@@ -318,6 +321,7 @@ mod tests {
             quiet: false,
             verbose: false,
             preserve_structure: false,
+            post_hook: None,
         };
         assert!(args.validate().is_ok());
     }
@@ -345,6 +349,7 @@ mod tests {
             quiet: false,
             verbose: false,
             preserve_structure: false,
+            post_hook: None,
         };
         assert_eq!(args.validate(), Err(ExitCode::Usage));
     }
@@ -372,6 +377,7 @@ mod tests {
             quiet: false,
             verbose: false,
             preserve_structure: false,
+            post_hook: None,
         };
         assert_eq!(args.validate(), Err(ExitCode::Usage));
     }
@@ -399,6 +405,7 @@ mod tests {
             quiet: false,
             verbose: false,
             preserve_structure: false,
+            post_hook: None,
         };
         assert!(args.recursive());
 

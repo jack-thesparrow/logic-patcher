@@ -123,6 +123,12 @@ pub fn run_extract(config: ExtractConfig) -> Result<ExtractResult> {
     })
 }
 
+fn dir_has_logic_files(dir: &Dir) -> bool {
+    dir.files()
+        .any(|f| logic_patcher_core::is_logic_file(f.path()))
+        || dir.dirs().any(dir_has_logic_files)
+}
+
 fn extract_dir(
     dir: &Dir,
     output_base: &Path,
@@ -137,12 +143,15 @@ fn extract_dir(
         let output_path = output_base.join(rel_to_dir);
 
         if let Some(subdir) = entry.as_dir() {
+            if !dir_has_logic_files(subdir) {
+                continue;
+            }
             fs::create_dir_all(&output_path).with_context(|| {
                 format!("Failed to create directory: {}", output_path.display())
             })?;
             extract_dir(subdir, &output_path, full_rel_path, count)?;
         } else if let Some(file) = entry.as_file() {
-            if full_rel_path.extension().is_none_or(|ext| ext != "logic") {
+            if !logic_patcher_core::is_logic_file(full_rel_path) {
                 continue;
             }
             if let Some(parent) = output_path.parent() {
@@ -159,7 +168,8 @@ fn extract_dir(
 }
 
 fn prompt_input(prompt: &str) -> Result<String> {
-    if !atty::is(atty::Stream::Stdin) {
+    use std::io::IsTerminal;
+    if !std::io::stdin().is_terminal() {
         anyhow::bail!("Interactive input required but stdin is not a TTY");
     }
 

@@ -170,7 +170,11 @@ mod tests {
         #[cfg(unix)]
         {
             use std::os::unix::fs::symlink;
-            symlink(target.path().join("target.logic"), dir.path().join("link.logic")).unwrap();
+            symlink(
+                target.path().join("target.logic"),
+                dir.path().join("link.logic"),
+            )
+            .unwrap();
         }
 
         let files = Source::folder(dir.path()).collect().unwrap();
@@ -188,14 +192,20 @@ mod tests {
         #[cfg(unix)]
         {
             use std::os::unix::fs::symlink;
-            symlink(target.path().join("target.logic"), dir.path().join("link.logic")).unwrap();
+            symlink(
+                target.path().join("target.logic"),
+                dir.path().join("link.logic"),
+            )
+            .unwrap();
         }
 
         let config = FolderConfig {
             recursive: true,
             follow_symlinks: true,
         };
-        let files = Source::folder_with_config(dir.path(), config).collect().unwrap();
+        let files = Source::folder_with_config(dir.path(), config)
+            .collect()
+            .unwrap();
         // Should find both real.logic and the symlink
         assert_eq!(files.len(), 2);
     }
