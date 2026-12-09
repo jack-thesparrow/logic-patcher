@@ -1,0 +1,40 @@
+[package]
+name = "logic-patcher-gui"
+version = "2.0.0"
+edition = "2024"
+rust-version = "1.96"
+description = "Cross-platform GPU-accelerated GUI for logic-patcher"
+license = "MIT"
+repository = "https://github.com/jack-thesparrow/logic-patcher"
+
+[dependencies]
+logic-patcher-core = { path = "../logic-patcher-core" }
+anyhow = "1"
+gpui = { package = "gpui-ce", version = "0.3" }
+gpui_platform = { package = "gpui_ce_platform", version = "0.3" }
+include_dir = "0.7"
+open = "5"
+rfd = "0.15"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+ureq = { version = "3", features = ["json"] }
+
+[dev-dependencies]
+tempfile = "3"
+
+[[bin]]
+name = "logic-patcher-gui"
+path = "src/main.rs"
+
+[package.metadata.deb]
+maintainer = "Rahul Tudu <https://github.com/jack-thesparrow/logic-patcher>"
+copyright = "2025, Rahul Tudu"
+license-file = ["../../LICENSE", "0"]
+depends = "$auto"
+section = "utils"
+priority = "optional"
+assets = [
+    ["target/release/logic-patcher-gui", "usr/bin/", "755"],
+    ["../../assets/logic-patcher.desktop", "usr/share/applications/logic-patcher.desktop", "644"],
+    ["../../assets/icon.svg", "usr/share/icons/hicolor/scalable/apps/logic-patcher.svg", "644"],
+]
