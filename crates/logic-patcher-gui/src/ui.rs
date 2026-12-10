@@ -209,9 +209,7 @@ impl PatcherView {
 
         // Tab content crossfade is timed (see render), but it still needs
         // frames scheduled while it runs.
-        if self.prev_tab.is_some()
-            && self.tab_trans_start.elapsed() < Duration::from_millis(240)
-        {
+        if self.prev_tab.is_some() && self.tab_trans_start.elapsed() < Duration::from_millis(240) {
             animating = true;
         }
 
@@ -489,7 +487,13 @@ impl PatcherView {
             // Single-line fields: folds pasted new-lines/tabs into spaces.
             let sanitized: String = text
                 .chars()
-                .map(|c| if matches!(c, '\n' | '\r' | '\t') { ' ' } else { c })
+                .map(|c| {
+                    if matches!(c, '\n' | '\r' | '\t') {
+                        ' '
+                    } else {
+                        c
+                    }
+                })
                 .collect();
             self.replace_selection(field, &sanitized);
         }
@@ -1367,110 +1371,110 @@ impl PatcherView {
                             .child(
                                 div()
                                     .id("menu-extract")
-                            .px(px(12.0))
-                            .py(px(7.0))
-                            .text_size(px(12.0))
-                            .hover(|s| s.bg(theme.row_alt))
-                            .cursor_pointer()
-                            .on_click(
-                                cx.listener(|this, _, _, cx| this.start_extract_and_patch(cx)),
+                                    .px(px(12.0))
+                                    .py(px(7.0))
+                                    .text_size(px(12.0))
+                                    .hover(|s| s.bg(theme.row_alt))
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.start_extract_and_patch(cx)
+                                    }))
+                                    .child("Extract & Patch Assets…"),
                             )
-                            .child("Extract & Patch Assets…"),
-                    )
-                    .child(
-                        div()
-                            .id("menu-inspect")
-                            .px(px(12.0))
-                            .py(px(7.0))
-                            .text_size(px(12.0))
-                            .hover(|s| s.bg(theme.row_alt))
-                            .cursor_pointer()
-                            .on_click(
-                                cx.listener(|this, _, _, cx| this.inspect_selected_or_pick(cx)),
-                            )
-                            .child("Inspect .logic File…"),
-                    )
-                    .child(
-                        div()
-                            .id("menu-verify")
-                            .px(px(12.0))
-                            .py(px(7.0))
-                            .text_size(px(12.0))
-                            .hover(|s| s.bg(theme.row_alt))
-                            .cursor_pointer()
-                            .on_click(
-                                cx.listener(|this, _, _, cx| this.verify_selected_or_pick(cx)),
-                            )
-                            .child("Verify .logic File…"),
-                    )
-                    .child(div().my(px(2.0)).h(px(1.0)).bg(theme.border))
-                    .child(
-                        div()
-                            .id("menu-accent-theme")
-                            .px(px(12.0))
-                            .py(px(7.0))
-                            .text_size(px(12.0))
-                            .hover(|s| s.bg(theme.row_alt))
-                            .cursor_pointer()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.theme_submenu_open = !this.theme_submenu_open;
-                                cx.notify();
-                            }))
                             .child(
                                 div()
+                                    .id("menu-inspect")
+                                    .px(px(12.0))
+                                    .py(px(7.0))
+                                    .text_size(px(12.0))
+                                    .hover(|s| s.bg(theme.row_alt))
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.inspect_selected_or_pick(cx)
+                                    }))
+                                    .child("Inspect .logic File…"),
+                            )
+                            .child(
+                                div()
+                                    .id("menu-verify")
+                                    .px(px(12.0))
+                                    .py(px(7.0))
+                                    .text_size(px(12.0))
+                                    .hover(|s| s.bg(theme.row_alt))
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.verify_selected_or_pick(cx)
+                                    }))
+                                    .child("Verify .logic File…"),
+                            )
+                            .child(div().my(px(2.0)).h(px(1.0)).bg(theme.border))
+                            .child(
+                                div()
+                                    .id("menu-accent-theme")
+                                    .px(px(12.0))
+                                    .py(px(7.0))
+                                    .text_size(px(12.0))
+                                    .hover(|s| s.bg(theme.row_alt))
+                                    .cursor_pointer()
                                     .flex()
                                     .items_center()
-                                    .gap(px(8.0))
+                                    .justify_between()
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.theme_submenu_open = !this.theme_submenu_open;
+                                        cx.notify();
+                                    }))
                                     .child(
                                         div()
-                                            .w(px(10.0))
-                                            .h(px(10.0))
-                                            .rounded(px(5.0))
-                                            .bg(self.accent_theme.swatch()),
+                                            .flex()
+                                            .items_center()
+                                            .gap(px(8.0))
+                                            .child(
+                                                div()
+                                                    .w(px(10.0))
+                                                    .h(px(10.0))
+                                                    .rounded(px(5.0))
+                                                    .bg(self.accent_theme.swatch()),
+                                            )
+                                            .child("Accent Theme"),
                                     )
-                                    .child("Accent Theme"),
+                                    .child(div().text_color(theme.text_muted).child("▸")),
                             )
-                            .child(div().text_color(theme.text_muted).child("▸")),
-                    )
-                    .child(div().my(px(2.0)).h(px(1.0)).bg(theme.border))
-                    .child(
-                        div()
-                            .id("menu-about")
-                            .px(px(12.0))
-                            .py(px(7.0))
-                            .text_size(px(12.0))
-                            .hover(|s| s.bg(theme.row_alt))
-                            .cursor_pointer()
-                            .on_click(cx.listener(|this, _, window, cx| {
-                                this.menu_open = false;
-                                this.theme_submenu_open = false;
-                                let pirate_initial = crate::pirate::is_unlocked();
-                                open_about_window_for(
-                                    this.accent_theme,
-                                    pirate_initial,
-                                    window,
-                                    cx,
-                                );
-                                cx.notify();
-                            }))
-                            .child("About Logic Patcher"),
-                    )
-                    .child(
-                        div()
-                            .id("menu-updates")
-                            .px(px(12.0))
-                            .py(px(7.0))
-                            .text_size(px(12.0))
-                            .hover(|s| s.bg(theme.row_alt))
-                            .cursor_pointer()
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.theme_submenu_open = false;
-                                this.check_updates(cx);
-                            }))
-                            .child("Check for Updates"),
+                            .child(div().my(px(2.0)).h(px(1.0)).bg(theme.border))
+                            .child(
+                                div()
+                                    .id("menu-about")
+                                    .px(px(12.0))
+                                    .py(px(7.0))
+                                    .text_size(px(12.0))
+                                    .hover(|s| s.bg(theme.row_alt))
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(|this, _, window, cx| {
+                                        this.menu_open = false;
+                                        this.theme_submenu_open = false;
+                                        let pirate_initial = crate::pirate::is_unlocked();
+                                        open_about_window_for(
+                                            this.accent_theme,
+                                            pirate_initial,
+                                            window,
+                                            cx,
+                                        );
+                                        cx.notify();
+                                    }))
+                                    .child("About Logic Patcher"),
+                            )
+                            .child(
+                                div()
+                                    .id("menu-updates")
+                                    .px(px(12.0))
+                                    .py(px(7.0))
+                                    .text_size(px(12.0))
+                                    .hover(|s| s.bg(theme.row_alt))
+                                    .cursor_pointer()
+                                    .on_click(cx.listener(|this, _, _, cx| {
+                                        this.theme_submenu_open = false;
+                                        this.check_updates(cx);
+                                    }))
+                                    .child("Check for Updates"),
                             ),
                     ),
             )
@@ -1623,7 +1627,11 @@ impl PatcherView {
         }
     }
 
-    fn render_identity_box(&mut self, theme: ThemeColors, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render_identity_box(
+        &mut self,
+        theme: ThemeColors,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         // Clone the field values so the rows can take &mut self (they reset
         // their grapheme hit-boxes) without overlapping borrows.
         let name = self.state.name.clone();
@@ -1757,8 +1765,7 @@ impl PatcherView {
                 // so render a fixed-width block of the measured space advance.
                 grapheme_div = grapheme_div.w(space_width).h(px(19.0));
             } else {
-                grapheme_div =
-                    grapheme_div.child(SharedString::from(display_grapheme(grapheme)));
+                grapheme_div = grapheme_div.child(SharedString::from(display_grapheme(grapheme)));
             }
             text = text.child(grapheme_div);
         }
@@ -2010,10 +2017,8 @@ impl PatcherView {
         let top = f32::from(pointer_y - self.scrollbar_grab_dy - track.origin.y).clamp(0.0, travel);
         let frac = top / travel;
         let current = self.log_scroll_handle.offset();
-        self.log_scroll_handle.set_offset(gpui::Point::new(
-            current.x,
-            px(-frac * max_y),
-        ));
+        self.log_scroll_handle
+            .set_offset(gpui::Point::new(current.x, px(-frac * max_y)));
     }
 
     fn render_inspect_tab(
@@ -2608,8 +2613,7 @@ impl PatcherView {
         // Mode-switch hint morph: old hint drifts/fades out as the new one
         // drifts/fades in (same treatment as the footer button label).
         if hint != self.path_hint_label {
-            self.path_hint_prev =
-                Some(std::mem::replace(&mut self.path_hint_label, hint.into()));
+            self.path_hint_prev = Some(std::mem::replace(&mut self.path_hint_label, hint.into()));
             self.path_hint_trans_start = std::time::Instant::now();
         }
         let mut prev_hint: Option<String> = None;
@@ -2960,31 +2964,24 @@ impl PatcherView {
                                 // it doesn't jump; clicks on the bare track
                                 // center the thumb on the pointer instead.
                                 if let Some(track) = this.scrollbar_track {
-                                    let view_h = f32::from(
-                                        this.log_scroll_handle.bounds().size.height,
-                                    );
-                                    let max_y =
-                                        f32::from(this.log_scroll_handle.max_offset().y);
+                                    let view_h =
+                                        f32::from(this.log_scroll_handle.bounds().size.height);
+                                    let max_y = f32::from(this.log_scroll_handle.max_offset().y);
                                     let track_h = f32::from(track.size.height);
                                     if view_h > 0.0 && max_y > 0.0 && track_h > 0.0 {
-                                        let thumb_h = (view_h / (view_h + max_y))
-                                            .clamp(0.12, 1.0)
-                                            * track_h;
+                                        let thumb_h =
+                                            (view_h / (view_h + max_y)).clamp(0.12, 1.0) * track_h;
                                         let travel = (track_h - thumb_h).max(0.0);
-                                        let cur = (-f32::from(
-                                            this.log_scroll_handle.offset().y,
-                                        ))
-                                        .clamp(0.0, max_y);
-                                        let thumb_top = track.origin.y
-                                            + px(cur / max_y * travel);
+                                        let cur = (-f32::from(this.log_scroll_handle.offset().y))
+                                            .clamp(0.0, max_y);
+                                        let thumb_top = track.origin.y + px(cur / max_y * travel);
                                         let dy = event.position.y - thumb_top;
-                                        this.scrollbar_grab_dy = if dy >= px(0.0)
-                                            && dy <= px(thumb_h)
-                                        {
-                                            dy
-                                        } else {
-                                            px(thumb_h / 2.0)
-                                        };
+                                        this.scrollbar_grab_dy =
+                                            if dy >= px(0.0) && dy <= px(thumb_h) {
+                                                dy
+                                            } else {
+                                                px(thumb_h / 2.0)
+                                            };
                                     }
                                 }
                                 this.scrollbar_dragging = true;
@@ -3054,10 +3051,8 @@ impl PatcherView {
             }
         };
         if cur_label != self.footer_label {
-            self.footer_prev_label = Some(std::mem::replace(
-                &mut self.footer_label,
-                cur_label.clone(),
-            ));
+            self.footer_prev_label =
+                Some(std::mem::replace(&mut self.footer_label, cur_label.clone()));
             self.footer_trans_start = std::time::Instant::now();
         }
         let mut prev_label: Option<String> = None;
@@ -3307,11 +3302,7 @@ impl AboutView {
     }
 
     fn effective_volume(&self) -> f32 {
-        if self.muted {
-            0.0
-        } else {
-            self.volume
-        }
+        if self.muted { 0.0 } else { self.volume }
     }
 
     fn begin_unlock(&mut self) {
@@ -3475,13 +3466,12 @@ impl AboutView {
             .collect();
 
         let squawk = self.parrot_since.elapsed();
-        let parrot_frame = if squawk < Duration::from_millis(700)
-            && (squawk.as_millis() / 110) % 2 == 1
-        {
-            crate::pirate::PARROT_B
-        } else {
-            crate::pirate::PARROT_A
-        };
+        let parrot_frame =
+            if squawk < Duration::from_millis(700) && (squawk.as_millis() / 110) % 2 == 1 {
+                crate::pirate::PARROT_B
+            } else {
+                crate::pirate::PARROT_A
+            };
         let parrot_bob = (t * 2.0).sin() * 1.5;
 
         let chest_e = self
@@ -3546,8 +3536,7 @@ impl AboutView {
                             .items_center()
                             .child(crate::pirate::pixel_art(crate::pirate::SKULL, 2.5))
                             .child(
-                                crate::pirate::pixel_art(crate::pirate::SWORDS, 2.0)
-                                    .mt(px(-4.0)),
+                                crate::pirate::pixel_art(crate::pirate::SWORDS, 2.0).mt(px(-4.0)),
                             ),
                     )
                     .child(
@@ -3667,7 +3656,14 @@ impl AboutView {
                             .items_center()
                             .gap(px(4.0))
                             .child(crate::pirate::pixel_art(crate::pirate::SHIP, 3.0))
-                            .child(div().flex().gap(px(3.0)).items_end().h(px(8.0)).children(waves))
+                            .child(
+                                div()
+                                    .flex()
+                                    .gap(px(3.0))
+                                    .items_end()
+                                    .h(px(8.0))
+                                    .children(waves),
+                            )
                             .child(
                                 div()
                                     .id("pirate-parrot")
@@ -3707,9 +3703,7 @@ impl AboutView {
                                                         .text_color(gpui::rgb(0x2a1c12))
                                                         .text_size(px(11.0))
                                                         .text_center()
-                                                        .child(
-                                                            self.parrot_phrase.clone().unwrap(),
-                                                        ),
+                                                        .child(self.parrot_phrase.clone().unwrap()),
                                                 )
                                             }),
                                     )
@@ -3879,12 +3873,10 @@ impl AboutView {
                                                         .text_color(parchment)
                                                         .text_center()
                                                         .cursor_pointer()
-                                                        .on_click(cx.listener(
-                                                            |this, _, _, cx| {
-                                                                this.forbidden_stage = 2;
-                                                                cx.notify();
-                                                            },
-                                                        ))
+                                                        .on_click(cx.listener(|this, _, _, cx| {
+                                                            this.forbidden_stage = 2;
+                                                            cx.notify();
+                                                        }))
                                                         .child("PROCEED"),
                                                 )
                                                 .child(
@@ -3900,12 +3892,10 @@ impl AboutView {
                                                         .text_color(sea_text)
                                                         .text_center()
                                                         .cursor_pointer()
-                                                        .on_click(cx.listener(
-                                                            |this, _, _, cx| {
-                                                                this.forbidden_stage = 0;
-                                                                cx.notify();
-                                                            },
-                                                        ))
+                                                        .on_click(cx.listener(|this, _, _, cx| {
+                                                            this.forbidden_stage = 0;
+                                                            cx.notify();
+                                                        }))
                                                         .child("NEVER MIND"),
                                                 ),
                                         ),
@@ -3955,20 +3945,15 @@ impl AboutView {
                                         .items_center()
                                         .gap(px(4.0))
                                         .opacity(treasure_alpha)
-                                        .child(
-                                            div()
-                                                .flex()
-                                                .gap(px(4.0))
-                                                .children(
-                                                    (0..5).map(|_| {
-                                                        div()
-                                                            .w(px(8.0))
-                                                            .h(px(8.0))
-                                                            .rounded(px(4.0))
-                                                            .bg(gold)
-                                                    }),
-                                                ),
-                                        )
+                                        .child(div().flex().gap(px(4.0)).children((0..5).map(
+                                            |_| {
+                                                div()
+                                                    .w(px(8.0))
+                                                    .h(px(8.0))
+                                                    .rounded(px(4.0))
+                                                    .bg(gold)
+                                            },
+                                        )))
                                         .child(
                                             div()
                                                 .font(mono_font(FontWeight::BOLD))
@@ -4254,15 +4239,11 @@ impl Render for AboutView {
 }
 
 fn cursor_element(show: bool, theme: ThemeColors) -> gpui::Div {
-    div()
-        .w(px(1.5))
-        .h(px(15.0))
-        .flex_shrink_0()
-        .bg(if show {
-            theme.accent
-        } else {
-            gpui::rgba(0x00000000)
-        })
+    div().w(px(1.5)).h(px(15.0)).flex_shrink_0().bg(if show {
+        theme.accent
+    } else {
+        gpui::rgba(0x00000000)
+    })
 }
 
 fn ease_out_cubic(t: f32) -> f32 {
@@ -4461,75 +4442,6 @@ fn word_forward(text: &str, cursor: usize) -> usize {
     position
 }
 
-#[cfg(test)]
-mod text_editing_tests {
-    use super::{
-        display_grapheme, emoji_runs, grapheme_byte_offset, grapheme_count, is_emoji_grapheme,
-        word_backward, word_forward,
-    };
-
-    #[test]
-    fn grapheme_offsets_do_not_split_combining_or_emoji_sequences() {
-        let text = "a🇮🇳e\u{301}";
-        assert_eq!(grapheme_count(text), 3);
-        assert_eq!(&text[..grapheme_byte_offset(text, 2)], "a🇮🇳");
-    }
-
-    #[test]
-    fn word_navigation_skips_punctuation_and_whitespace() {
-        let text = "one, two_three!";
-        assert_eq!(word_forward(text, 0), 3);
-        assert_eq!(word_forward(text, 3), 14);
-        assert_eq!(word_backward(text, 14), 5);
-    }
-
-    #[test]
-    fn emoji_graphemes_are_detected() {
-        assert!(is_emoji_grapheme("😀"));
-        assert!(is_emoji_grapheme("👩‍💻"));
-        assert!(is_emoji_grapheme("❤️"));
-        assert!(is_emoji_grapheme("🇮🇳"));
-        assert!(!is_emoji_grapheme("a"));
-        assert!(!is_emoji_grapheme(" "));
-        assert!(!is_emoji_grapheme("é"));
-    }
-
-    #[test]
-    fn text_presentation_emoji_get_vs16_color_request() {
-        assert_eq!(display_grapheme("❤"), "❤️");
-        assert_eq!(display_grapheme("☀"), "☀️");
-        // Already-qualified, ZWJ sequences and default-emoji bases untouched.
-        assert_eq!(display_grapheme("❤️"), "❤️");
-        assert_eq!(display_grapheme("👩‍💻"), "👩‍💻");
-        assert_eq!(display_grapheme("😀"), "😀");
-        assert_eq!(display_grapheme("a"), "a");
-    }
-
-    #[test]
-    fn emoji_runs_split_and_group() {
-        assert_eq!(emoji_runs("plain ascii"), vec![("plain ascii".to_string(), false)]);
-        assert_eq!(
-            emoji_runs("patched 😀 file ❤.logic"),
-            vec![
-                ("patched ".to_string(), false),
-                ("😀".to_string(), true),
-                (" file ".to_string(), false),
-                ("❤️".to_string(), true),
-                (".logic".to_string(), false),
-            ]
-        );
-        // Consecutive emoji stay in one run.
-        assert_eq!(
-            emoji_runs("a👩‍💻🇮🇳b"),
-            vec![
-                ("a".to_string(), false),
-                ("👩‍💻🇮🇳".to_string(), true),
-                ("b".to_string(), false),
-            ]
-        );
-    }
-}
-
 /// Centered About bounds over the given (main) window; Pirate Mode opens
 /// larger so the pixel art has room to breathe.
 fn about_bounds(window: &Window, pirate: bool) -> Bounds<Pixels> {
@@ -4590,4 +4502,76 @@ fn open_about_window(
             view
         },
     );
+}
+
+#[cfg(test)]
+mod text_editing_tests {
+    use super::{
+        display_grapheme, emoji_runs, grapheme_byte_offset, grapheme_count, is_emoji_grapheme,
+        word_backward, word_forward,
+    };
+
+    #[test]
+    fn grapheme_offsets_do_not_split_combining_or_emoji_sequences() {
+        let text = "a🇮🇳e\u{301}";
+        assert_eq!(grapheme_count(text), 3);
+        assert_eq!(&text[..grapheme_byte_offset(text, 2)], "a🇮🇳");
+    }
+
+    #[test]
+    fn word_navigation_skips_punctuation_and_whitespace() {
+        let text = "one, two_three!";
+        assert_eq!(word_forward(text, 0), 3);
+        assert_eq!(word_forward(text, 3), 14);
+        assert_eq!(word_backward(text, 14), 5);
+    }
+
+    #[test]
+    fn emoji_graphemes_are_detected() {
+        assert!(is_emoji_grapheme("😀"));
+        assert!(is_emoji_grapheme("👩‍💻"));
+        assert!(is_emoji_grapheme("❤️"));
+        assert!(is_emoji_grapheme("🇮🇳"));
+        assert!(!is_emoji_grapheme("a"));
+        assert!(!is_emoji_grapheme(" "));
+        assert!(!is_emoji_grapheme("é"));
+    }
+
+    #[test]
+    fn text_presentation_emoji_get_vs16_color_request() {
+        assert_eq!(display_grapheme("❤"), "❤️");
+        assert_eq!(display_grapheme("☀"), "☀️");
+        // Already-qualified, ZWJ sequences and default-emoji bases untouched.
+        assert_eq!(display_grapheme("❤️"), "❤️");
+        assert_eq!(display_grapheme("👩‍💻"), "👩‍💻");
+        assert_eq!(display_grapheme("😀"), "😀");
+        assert_eq!(display_grapheme("a"), "a");
+    }
+
+    #[test]
+    fn emoji_runs_split_and_group() {
+        assert_eq!(
+            emoji_runs("plain ascii"),
+            vec![("plain ascii".to_string(), false)]
+        );
+        assert_eq!(
+            emoji_runs("patched 😀 file ❤.logic"),
+            vec![
+                ("patched ".to_string(), false),
+                ("😀".to_string(), true),
+                (" file ".to_string(), false),
+                ("❤️".to_string(), true),
+                (".logic".to_string(), false),
+            ]
+        );
+        // Consecutive emoji stay in one run.
+        assert_eq!(
+            emoji_runs("a👩‍💻🇮🇳b"),
+            vec![
+                ("a".to_string(), false),
+                ("👩‍💻🇮🇳".to_string(), true),
+                ("b".to_string(), false),
+            ]
+        );
+    }
 }

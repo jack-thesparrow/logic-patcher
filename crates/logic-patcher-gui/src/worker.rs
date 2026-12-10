@@ -2,8 +2,11 @@
 
 use crate::state::{InputMode, PatchOptions};
 use logic_patcher_core::{
-    app::{spawn_extract_job as app_spawn_extract_job, spawn_patch_job as app_spawn_patch_job, ExtractConfig, PatchConfig, PatchOptions as AppPatchOptions, PatchSource},
     CancelToken, Event, StudentIdentity,
+    app::{
+        ExtractConfig, PatchConfig, PatchOptions as AppPatchOptions, PatchSource,
+        spawn_extract_job as app_spawn_extract_job, spawn_patch_job as app_spawn_patch_job,
+    },
 };
 use std::path::PathBuf;
 use std::sync::mpsc::Receiver;

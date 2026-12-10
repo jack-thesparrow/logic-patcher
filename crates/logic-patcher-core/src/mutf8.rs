@@ -201,21 +201,35 @@ pub fn decode(bytes: &[u8]) -> Result<String, DecodeError> {
 pub enum DecodeError {
     /// The byte sequence ended in the middle of a multi-byte character.
     #[error("truncated sequence at byte {at}")]
-    Truncated { at: usize },
+    Truncated {
+        /// Byte offset where the sequence was cut short.
+        at: usize,
+    },
 
     /// A continuation byte was missing or had the wrong format.
     #[error("bad continuation byte at {at}")]
-    BadContinuation { at: usize },
+    BadContinuation {
+        /// Byte offset of the malformed continuation byte.
+        at: usize,
+    },
 
     /// A 4-byte UTF-8 lead byte (0xF0–0xFF) was encountered.
     /// These are not valid in modified UTF-8.
     #[error("four-byte form {byte:02X} at byte {at} (not valid in modified UTF-8)")]
-    FourByteForm { at: usize, byte: u8 },
+    FourByteForm {
+        /// Byte offset of the invalid lead byte.
+        at: usize,
+        /// The offending lead byte.
+        byte: u8,
+    },
 
     /// The decoded code point is not a valid Unicode scalar value
     /// (e.g., an unpaired surrogate).
     #[error("invalid code point at byte {at}")]
-    InvalidCodePoint { at: usize },
+    InvalidCodePoint {
+        /// Byte offset where decoding failed.
+        at: usize,
+    },
 }
 
 #[cfg(test)]

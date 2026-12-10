@@ -3,7 +3,10 @@ use std::io::IsTerminal;
 use std::path::PathBuf;
 
 fn default_jobs() -> usize {
-    (num_cpus::get().saturating_mul(4)).clamp(1, 32)
+    (std::thread::available_parallelism()
+        .map_or(1, usize::from)
+        .saturating_mul(4))
+    .clamp(1, 32)
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]

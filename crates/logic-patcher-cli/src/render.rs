@@ -1,8 +1,8 @@
 use crate::args::ExitCode;
 use indicatif::{ProgressBar, ProgressStyle};
 use logic_patcher_core::{
-    app::{PatchConfig, PatchOptions, PatchSource},
     CancelToken, Event, FolderConfig, StudentIdentity, Summary,
+    app::{PatchConfig, PatchOptions, PatchSource},
 };
 use owo_colors::OwoColorize;
 use serde::{Deserialize, Serialize};

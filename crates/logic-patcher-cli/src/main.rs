@@ -1,5 +1,5 @@
 use crate::args::{Args, Command, ExitCode, GenerateCmd};
-use crate::extract::{run_extract, ExtractConfigCli};
+use crate::extract::{ExtractConfigCli, run_extract};
 use crate::render::run;
 use clap::{CommandFactory, FromArgMatches};
 

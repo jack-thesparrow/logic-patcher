@@ -1,13 +1,17 @@
 [package]
 name = "logic-patcher-cli"
-version = "2.0.0"
-edition = "2024"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
 description = "CLI for logic-patcher"
-license = "MIT"
-repository = "https://github.com/jack-thesparrow/logic-patcher"
-homepage = "https://github.com/jack-thesparrow/logic-patcher"
 categories = ["command-line-utilities", "file-format"]
 keywords = ["patcher", "logic", "student", "identity"]
+
+[lints]
+workspace = true
 
 [dependencies]
 logic-patcher-core = {path = "../logic-patcher-core"}
@@ -16,10 +20,8 @@ anyhow = "1"
 serde = {version = "1", features = ["derive"]}
 serde_json = "1"
 owo-colors = {version = "4", features = ["supports-colors"]}
-num_cpus = "1"
 clap_complete = "4"
 clap_mangen = "0.2"
-include_dir = "0.7"
 ctrlc = "3"
 toml = "0.8"
 indicatif = "0.17"

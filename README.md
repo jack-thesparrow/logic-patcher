@@ -1,207 +1,202 @@
-# Logic Patcher
+# logic-patcher
 
-A fast, cross-platform utility that patches `.logic` binary files by finding and replacing the encoded student name and roll number stored inside. Ships with a polished GUI and a scriptable CLI.
+logic-patcher rewrites the student name and roll number stored inside
+`.logic` files. It ships as a command line tool with a GUI front end, both
+built on the same Rust core library.
 
-> [!CAUTION]
-> **USE AT YOUR OWN RISK**
->
-> This tool modifies academic `.logic` files. By using it, you accept **full and sole responsibility** for any consequences, including:
->
-> - **File corruption or data loss** — patches may not work correctly on all file versions
-> - **Academic misconduct** — if your teacher, professor, or institution catches you, this project is **not responsible and cannot be blamed** in any way
-> - **Disciplinary action** — use of this tool may violate your institution's academic integrity policy, potentially resulting in serious penalties
-> - **Educational conflicts** — any dispute with your institution resulting from use of this tool is entirely your own problem
->
-> **Zero liability is accepted. You have been warned.**
+`.logic` files are Java-serialized objects. The identity is stored as a
+single length-prefixed string in modified UTF-8 (Java's `TC_STRING`). The
+patcher locates that string, rewrites its payload and length, and leaves
+every other byte in the file untouched.
 
-<table>
-  <tr>
-    <td><img src="assets/light.png" alt="Light mode" width="360"/></td>
-    <td><img src="assets/dark.png" alt="Dark mode" width="360"/></td>
-  </tr>
-  <tr>
-    <td align="center">Light mode</td>
-    <td align="center">Dark mode</td>
-  </tr>
-</table>
+By default, patched files are written to a separate output directory; your
+originals are not modified.
+
+> [!WARNING]
+> **Disclaimer & Important Notes**
+>
+> This tool is a **personal utility** for editing the name and roll-number metadata fields inside `.logic` files that **you yourself created** with the IIT Kharagpur Computer Organisation and Architecture Virtual Lab simulator.
+>
+> ### Intended use
+> - Correcting your own name/roll number after you have already saved a circuit file.
+> - Learning about the binary file format used by the simulator.
+>
+> ### Not intended for
+> - Submitting work under someone else’s identity.
+> - Circumventing academic integrity or lab submission rules.
+> - Redistributing or modifying the original simulator software.
+>
+> **Using this tool to misrepresent authorship of lab work is academic misconduct.** Always follow your institute’s academic integrity and lab submission policies. The authors of this repository take no responsibility for any misuse. If you are unsure whether editing a file’s metadata is permitted for your course, ask your instructor or teaching assistant before using this tool — when in doubt, don’t.
+>
+> ### Legal / License notes
+> - The `.logic` files are primarily your own work (the circuits you designed). This tool only modifies the embedded identification metadata. In `--in-place` mode it also writes a `.bak` backup copy next to each original file.
+> - The template `.logic` circuits bundled under `assets/` (and written out by the `extract` command) are the maintainer’s own work, included so the file format can be studied and used as a starting point. Extracting them does not transfer any rights in the original Virtual Lab simulator.
+> - The original Virtual Lab simulator remains the property of its respective rights holders (IIT Kharagpur / Virtual Labs initiative). This repository does **not** include, redistribute, or claim any rights over the simulator itself, and is **not affiliated with or endorsed by** IIT Kharagpur or the Virtual Labs initiative.
+> - This project is provided “as is”, without warranty of any kind. Use at your own risk.
+>
+> If the official simulator later adds a proper way to edit name/roll number, prefer that method.
+>
+> **By using this tool you acknowledge that you understand the above and will use it only on files you created yourself, or that you have explicit permission from their author/instructor to modify.**
+
+| Light mode | Dark mode |
+|---|---|
+| <img src="assets/light.png" alt="Light mode" width="360"/> | <img src="assets/dark.png" alt="Dark mode" width="360"/> |
 
 ## Features
 
-- Recursively scans folders for `.logic` files and replaces the encoded name and roll number in one click
-- Accepts individual files or entire folder trees — drag-and-drop supported
-- Parallel processing via `ThreadPoolExecutor` for fast batch patching
-- Live log output with colour-coded results and a real-time progress bar
-- Download and install updates directly from within the app (Linux)
-- Automatic light / dark theme that follows the system colour scheme
-- Output written to a `replaced_output/` subfolder — originals are never touched
-- Zero runtime dependencies beyond the standard library (GUI requires PySide6)
+- Patch by folder (optionally recursive, symlink-aware) or by explicit
+  file list, in parallel by default.
+- `inspect` and `verify` subcommands for reading identities back out of a
+  file, with `--json` for machine-readable output.
+- `extract` writes the bundled template `.logic` files to a directory,
+  already patched with your identity.
+- `--dry-run` to preview, `--in-place` (with `.bak` backups) to modify
+  files where they stand, and `--preserve-structure` to mirror the input
+  folder tree in the output.
+- Atomic writes: output is written to a temporary file and renamed into
+  place, so a crash mid-write cannot corrupt a half-patched file.
+- A GUI with the same engine: drag-and-drop, live progress, and light or
+  dark theme following your system.
+- Shell completions and a man page can be generated from the binary
+  itself (`logic-patcher generate`).
 
 ## Installation
 
-### Download a pre-built binary (recommended)
+Prebuilt binaries are attached to each
+[GitHub release](https://github.com/jack-thesparrow/logic-patcher/releases):
 
-Head to [Releases](https://github.com/jack-thesparrow/logic-patcher/releases/latest) and grab the file for your platform:
+- Linux: `.deb` packages for the CLI and GUI, or the raw
+  `logic-patcher-linux-x86_64` / `logic-patcher-gui-linux-x86_64` binaries.
+- Windows: `logic-patcher-windows-x86_64.exe` and
+  `logic-patcher-gui-windows-x86_64.exe`. No installation needed.
 
-| Platform | File |
-|---|---|
-| Linux (amd64) | `logic-patcher_*_amd64.deb` |
-| Linux (arm64) | `logic-patcher_*_arm64.deb` |
-| Windows | `logic-patcher-gui.exe` |
+The Linux GUI binary needs the usual desktop libraries (Wayland/X11,
+Vulkan, fontconfig); the `.deb` declares them for you.
 
-**Linux — install the deb:**
+### From source
+
+Building requires Rust 1.95 or newer (the workspace MSRV). On Linux, the
+GUI additionally needs its system libraries installed first, e.g. on
+Debian/Ubuntu:
 
 ```bash
-sudo dpkg -i logic-patcher_*_amd64.deb
-logic-patcher-gui          # launch the GUI
-logic-patcher --help       # use the CLI
+sudo apt-get install -y \
+  libxkbcommon-dev libxkbcommon-x11-dev \
+  libxcb1-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
+  libwayland-dev libvulkan-dev libfontconfig1-dev
 ```
 
-**Windows** — double-click `logic-patcher-gui.exe`. No installation required.
-
-### Run from source
-
-**Prerequisites**
-
-| Platform | Command |
-|---|---|
-| Ubuntu / Debian | `sudo apt install python3 python3-venv` |
-| Fedora / RHEL | `sudo dnf install python3 python3-virtualenv` |
-| Arch | `sudo pacman -S python` |
-| Windows / macOS | Install Python 3.8+ from [python.org](https://python.org) |
-
-**Quick setup**
-
 ```bash
-# Linux / macOS
-bash bootstrap.sh
-
-# Windows (PowerShell)
-.\bootstrap.ps1
-```
-
-The bootstrap script creates a virtualenv, installs all dependencies, runs the test suite, and registers the app icon in your desktop environment.
-
-**Manual setup**
-
-```bash
-python3 -m venv .venv
-source .venv/bin/activate        # Windows: .\.venv\Scripts\activate
-pip install -e ".[gui]"
+cargo build --release --workspace
+cargo install --path crates/logic-patcher-cli
+cargo install --path crates/logic-patcher-gui
 ```
 
 ## Usage
 
-### GUI
+Patch every `.logic` file under a folder:
 
-Launch the app:
+```bash
+logic-patcher --name "Jane Doe" --roll BT21CS001 --folder ~/exams
+```
+
+Patch specific files, with a chosen output directory and worker count:
+
+```bash
+logic-patcher -n "Jane Doe" -r BT21CS001 -f a.logic -f b.logic -o ./out -j 4
+```
+
+See what identity a file currently contains, without modifying it:
+
+```bash
+$ logic-patcher inspect SR_flip_flop.logic
+File: SR_flip_flop.logic
+Identity: Your Name Your Roll No.
+TC_STRING offset: 4766
+Payload offset: 4769
+MUTF-8 payload bytes: 23
+```
+
+Extract the bundled templates, patched with your identity:
+
+```bash
+logic-patcher extract --interactive
+```
+
+Run `logic-patcher --help` for all flags. Notable ones: `--dry-run`,
+`--in-place`, `--json`, `--quiet`, and `--color <auto|always|never>`.
+
+### GUI
 
 ```bash
 logic-patcher-gui
 ```
 
-1. Enter the **Full Name** and **Roll Number** to write into the files
-2. Choose **Folders** or **Files** mode using the toggle
-3. Add paths by clicking **+ Add** or dragging and dropping into the list
-4. Click **Run** — patched files appear in `replaced_output/` next to the source
+Enter a name and roll number, add files or folders (drag-and-drop works
+too), and choose **Patch Files**. There are also Inspect/Verify and
+Extract tabs. Patched output lands in a `replaced_output` directory next
+to the source unless you choose otherwise under Options.
 
-The app follows your system theme automatically and supports in-app updates (Linux).
+### Library
 
-### CLI
+The patching engine is the `logic-patcher-core` crate, documented on
+docs.rs-style rustdoc (`cargo doc --open -p logic-patcher-core`). The
+short version:
 
-```bash
-logic-patcher "Full Name" "ROLLNUMBER" /path/to/folder
+```rust
+use logic_patcher_core::{Pipeline, Source, StudentIdentity};
+use std::path::PathBuf;
+
+let pipeline = Pipeline::new(
+    Source::folder("input"),
+    PathBuf::from("output"),
+    StudentIdentity::new("Jane Doe".into(), "BT21CS001".into()),
+);
+let summary = pipeline.run()?;
+println!("patched {}/{} files", summary.changed, summary.total);
 ```
-
-**Example:**
-
-```bash
-logic-patcher "Jane Doe" "BT21CS001" ~/Downloads/exam-files
-```
-
-**Output:**
-
-```
-[OK] session1.logic
-   replaced: 'Old Name BT21CS001'
-[--] notes.logic (anchor not found)
-
-===== SUMMARY =====
-Files changed : 1 / 2
-Output folder : ~/Downloads/exam-files/replaced_output
-```
-
-Log prefixes:
-
-| Prefix | Meaning |
-|---|---|
-| `[OK]` | File patched successfully |
-| `[--]` | File had no recognisable name field — copied unchanged |
-| `[!!]` | Patch skipped due to internal mismatch |
 
 ## How it works
 
-`.logic` files are Java-serialised binary objects. The student name and roll number are stored as a Java `TC_STRING` immediately following a fixed 20-byte anchor sequence. Logic Patcher locates the anchor, reads the length-prefixed UTF-8 string, overwrites it with the new value, and updates the 2-byte big-endian length field — leaving every other byte in the file untouched.
+A `.logic` file is a Java Object Serialization stream. Somewhere in it,
+a `TC_STRING` (tag `0x74`) holds the student identity as a 2-byte
+big-endian length followed by that many bytes of modified UTF-8. The name
+and roll number are stored concatenated in that one string.
+
+The patcher scans for a fixed anchor byte sequence that precedes the
+string, validates the tag and bounds, then replaces the payload with the
+re-encoded new identity and updated length. Files that don't match the
+expected layout are skipped and reported, never guessed at.
+
+Modified UTF-8 differs from standard UTF-8 for astral characters (they
+are encoded as surrogate pairs, 6 bytes per code point), which the codec
+in `logic-patcher-core::mutf8` handles explicitly.
 
 ## Development
 
-### Run tests
-
 ```bash
-python -m unittest tests.test_core -v
+cargo test --workspace
+cargo clippy --workspace --all-targets -- -D warnings
+cargo fmt --all -- --check
 ```
 
-### Project structure
+MSRV is Rust 1.95, enforced in CI. Unsafe code is forbidden by lint
+except where individually justified and documented (one `MoveFileExW`
+call in core's atomic-write path; OS audio FFI in the GUI).
+
+The workspace:
 
 ```
-logic-patcher/
-├── logic_patcher/
-│   ├── core.py       # binary parsing, patching, parallel processing
-│   ├── cli.py        # CLI entry point
-│   ├── gui.py        # PySide6 GUI entry point
-│   └── utils.py      # shared file I/O and logging helpers
-├── tests/
-│   └── test_core.py
-├── scripts/
-│   ├── build_deb.sh  # PyInstaller → Debian package
-│   └── build_exe.sh  # PyInstaller → Windows executables
-├── assets/
-│   ├── icon.svg
-│   ├── light.png     # GUI screenshot — light mode
-│   └── dark.png      # GUI screenshot — dark mode
-├── bootstrap.sh      # Linux / macOS dev environment setup
-├── bootstrap.ps1     # Windows dev environment setup
-└── pyproject.toml
+crates/logic-patcher-core/   library: format parsing, pipeline, app layer
+crates/logic-patcher-cli/    the `logic-patcher` binary
+crates/logic-patcher-gui/    the `logic-patcher-gui` binary (GPUI)
+crates/logic-patcher-harness/ differential test harness vs. the Python port
 ```
 
-### Build packages locally
-
-```bash
-# Debian package (Linux)
-bash scripts/build_deb.sh
-# → build/deb/logic-patcher_*_amd64.deb
-
-# Windows executables (run on Windows or a CI Windows runner)
-bash scripts/build_exe.sh
-# → dist/logic-patcher-gui.exe
-# → dist/logic-patcher.exe
-```
-
-## CI / CD
-
-| Workflow | Trigger | What it does |
-|---|---|---|
-| `ci.yml` | Push / PR to `main` | Runs the test suite on Python 3.8, 3.10, 3.12 |
-| `release.yml` | Push a `v*` tag | Builds `.exe` + `.deb`, publishes to PyPI, creates GitHub Release |
-
-### Publishing a release
-
-```bash
-git tag v1.x.x
-git push origin v1.x.x
-```
-
-The release workflow attaches the built binaries to the GitHub Release automatically.
+An earlier Python implementation still lives in `logic_patcher/` and is
+exercised by the harness; the Rust workspace is the supported
+implementation.
 
 ## License
 
-MIT — see [LICENSE](LICENSE).
+MIT. See [LICENSE](LICENSE).

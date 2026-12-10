@@ -36,7 +36,9 @@ pub struct PatchConfig {
 pub enum PatchSource {
     /// Scan a folder for .logic files.
     Folder {
+        /// Root directory to scan.
         path: PathBuf,
+        /// Scan configuration.
         config: FolderConfig,
     },
     /// Explicit list of .logic files.
@@ -110,10 +112,15 @@ pub struct InspectConfig {
 /// Result of an inspect operation.
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct InspectResult {
+    /// File that was inspected.
     pub path: PathBuf,
+    /// Byte offset of the TC_STRING tag byte.
     pub tag_offset: usize,
+    /// Byte offset of the length-prefixed payload.
     pub payload_offset: usize,
+    /// Length of the payload in bytes.
     pub payload_len: usize,
+    /// Raw decoded identity string (name and roll concatenated).
     pub identity: String,
 }
 
@@ -137,9 +144,10 @@ pub fn run_patch(config: PatchConfig) -> Result<PatchResult, AppError> {
     config.identity.validate().map_err(crate::Error::from)?;
 
     let (source, source_root) = match config.source {
-        PatchSource::Folder { path, config: folder_config } => {
-            (Source::folder_with_config(&path, folder_config), Some(path))
-        }
+        PatchSource::Folder {
+            path,
+            config: folder_config,
+        } => (Source::folder_with_config(&path, folder_config), Some(path)),
         PatchSource::Files(files) => (Source::files(files), None),
     };
 
@@ -184,8 +192,13 @@ pub fn run_extract(config: ExtractConfig) -> Result<ExtractResult, AppError> {
 
     // Extract all assets
     let mut extracted_count = 0;
-    extract_dir_recursive(&ASSETS_DIR, &config.output_dir, Path::new(""), &mut extracted_count)
-        .map_err(AppError::Io)?;
+    extract_dir_recursive(
+        &ASSETS_DIR,
+        &config.output_dir,
+        Path::new(""),
+        &mut extracted_count,
+    )
+    .map_err(AppError::Io)?;
 
     if extracted_count == 0 {
         return Err(AppError::NoAssets);
@@ -294,7 +307,10 @@ pub fn spawn_patch_job(config: PatchConfig) -> Receiver<Event> {
                     path: PathBuf::new(),
                     error: e.to_string(),
                 });
-                let _ = tx.send(Event::Finished { changed: 0, total: 0 });
+                let _ = tx.send(Event::Finished {
+                    changed: 0,
+                    total: 0,
+                });
                 return;
             }
         };
@@ -317,7 +333,10 @@ pub fn spawn_patch_job(config: PatchConfig) -> Receiver<Event> {
                 error: err.to_string(),
             });
         }
-        let _ = tx.send(Event::Finished { changed: 0, total: 0 });
+        let _ = tx.send(Event::Finished {
+            changed: 0,
+            total: 0,
+        });
     });
 
     rx
@@ -329,12 +348,20 @@ pub fn spawn_extract_job(config: ExtractConfig) -> Receiver<Event> {
 
     std::thread::spawn(move || {
         let mut extracted_count = 0;
-        if let Err(err) = extract_dir_recursive(&ASSETS_DIR, &config.output_dir, Path::new(""), &mut extracted_count) {
+        if let Err(err) = extract_dir_recursive(
+            &ASSETS_DIR,
+            &config.output_dir,
+            Path::new(""),
+            &mut extracted_count,
+        ) {
             let _ = tx.send(Event::FileError {
                 path: config.output_dir.clone(),
                 error: format!("failed to extract assets: {err}"),
             });
-            let _ = tx.send(Event::Finished { changed: 0, total: 0 });
+            let _ = tx.send(Event::Finished {
+                changed: 0,
+                total: 0,
+            });
             return;
         }
 
@@ -370,7 +397,10 @@ pub fn spawn_extract_job(config: ExtractConfig) -> Receiver<Event> {
                 error: err.to_string(),
             });
         }
-        let _ = tx.send(Event::Finished { changed: 0, total: 0 });
+        let _ = tx.send(Event::Finished {
+            changed: 0,
+            total: 0,
+        });
     });
 
     rx
@@ -380,23 +410,29 @@ pub fn spawn_extract_job(config: ExtractConfig) -> Receiver<Event> {
 
 fn build_pipeline(config: &PatchConfig) -> Result<Pipeline, AppError> {
     let (source, source_root) = match &config.source {
-        PatchSource::Folder { path, config: folder_config } => {
-            (Source::folder_with_config(path, folder_config.clone()), Some(path.clone()))
-        }
+        PatchSource::Folder {
+            path,
+            config: folder_config,
+        } => (
+            Source::folder_with_config(path, *folder_config),
+            Some(path.clone()),
+        ),
         PatchSource::Files(files) => (Source::files(files.clone()), None),
     };
 
-    Ok(Pipeline::new(source, config.output_dir.clone(), config.identity.clone())
-        .with_parallel(config.options.parallel)
-        .with_workers(config.options.workers.unwrap_or_else(default_workers))
-        .with_dry_run(config.options.dry_run)
-        .with_preserve_structure(config.options.preserve_structure, source_root)
-        .with_in_place(
-            config.options.in_place,
-            config.options.backup_dir.clone(),
-            config.options.force,
-        )
-        .with_cancellation(config.cancel.clone()))
+    Ok(
+        Pipeline::new(source, config.output_dir.clone(), config.identity.clone())
+            .with_parallel(config.options.parallel)
+            .with_workers(config.options.workers.unwrap_or_else(default_workers))
+            .with_dry_run(config.options.dry_run)
+            .with_preserve_structure(config.options.preserve_structure, source_root)
+            .with_in_place(
+                config.options.in_place,
+                config.options.backup_dir.clone(),
+                config.options.force,
+            )
+            .with_cancellation(config.cancel.clone()),
+    )
 }
 
 fn extract_dir_recursive(
@@ -425,9 +461,7 @@ fn extract_dir_recursive(
 }
 
 fn dir_has_logic_files(dir: &include_dir::Dir) -> bool {
-    dir.files()
-        .any(|f| is_logic_file(f.path()))
-        || dir.dirs().any(dir_has_logic_files)
+    dir.files().any(|f| is_logic_file(f.path())) || dir.dirs().any(dir_has_logic_files)
 }
 
 fn ensure_logic_file(path: &Path) -> Result<(), AppError> {
@@ -451,22 +485,32 @@ fn default_workers() -> usize {
 /// Errors that can occur in the application layer.
 #[derive(Debug, thiserror::Error)]
 pub enum AppError {
+    /// Identity validation failed.
     #[error("validation error: {0}")]
     Validation(crate::error::Error),
+    /// The processing pipeline failed.
     #[error("pipeline error: {0}")]
     Pipeline(crate::error::Error),
+    /// An I/O operation failed.
     #[error("I/O error: {0}")]
     Io(std::io::Error),
+    /// The file could not be parsed.
     #[error("parse error: {0}")]
     Parse(String),
+    /// No bundled assets were found to extract.
     #[error("no assets found to extract")]
     NoAssets,
+    /// The identity stored in a file differs from the expected one.
     #[error("identity mismatch in {}: expected {:?}, found {:?}", path.display(), expected, actual)]
     Mismatch {
+        /// File whose identity mismatched.
         path: PathBuf,
+        /// Identity expected by the caller.
         expected: String,
+        /// Identity actually found in the file.
         actual: String,
     },
+    /// The file does not match the expected .logic format.
     #[error("invalid format: {0}")]
     InvalidFormat(String),
 }
@@ -588,10 +632,7 @@ mod tests {
         let dir = tempdir().unwrap();
         let file = make_logic_file(dir.path(), "Test", "BT24CS001");
 
-        let config = InspectConfig {
-            file,
-            json: false,
-        };
+        let config = InspectConfig { file, json: false };
 
         let result = inspect(config).unwrap();
         assert_eq!(result.identity, "Test BT24CS001");

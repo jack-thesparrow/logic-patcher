@@ -1,7 +1,17 @@
 [package]
 name = "logic-patcher-core"
-version = "2.0.0"
-edition = "2024"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
+description = "Core library for patching .logic Java-serialized student identity files"
+
+[lints.rust]
+missing_docs = "warn"
+# One justified unsafe block (MoveFileExW in fsio); see its SAFETY comment.
+unsafe_code = "allow"
 
 [dependencies]
 thiserror = "2"

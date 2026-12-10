@@ -43,8 +43,7 @@ pub const FORBIDDEN_WARNING: &str =
 pub const FORBIDDEN_OUTCOME: &str =
     "BLESS YE. NOTHING WAS PATCHED. THE CURSE REMAINS. (IT WAS JUST MORE BUGS.)";
 
-pub const VERSION_TREASURE: &str =
-    "TREASURE FOUND: VERSION 2.0.0 — PRICELESS, LIKE ALL GOOD BUGS.";
+pub const VERSION_TREASURE: &str = "TREASURE FOUND: VERSION 2.0.0 — PRICELESS, LIKE ALL GOOD BUGS.";
 
 /// Small time-seeded LCG picker; `nonce` is caller-owned mutable state so
 /// repeated clicks vary even within the same nanosecond.
@@ -221,7 +220,7 @@ pub const PARROT_B: &[&str] = &[
 const INTRO_BYTES: &[u8] = include_bytes!("../assets/pirate-intro.wav");
 const THEME_BYTES: &[u8] = include_bytes!("../assets/pirate-theme.wav");
 
-use std::ffi::{c_char, c_int, c_uint, c_void, CString};
+use std::ffi::{CString, c_char, c_int, c_uint, c_void};
 use std::io::Write as _;
 use std::process::{Child, Command, Stdio};
 use std::sync::Arc;
@@ -246,11 +245,20 @@ fn wav_pcm(bytes: &[u8]) -> (u32, &[u8]) {
     let mut pos = 12usize;
     while pos + 8 <= bytes.len() {
         let id = &bytes[pos..pos + 4];
-        let size = u32::from_le_bytes([bytes[pos + 4], bytes[pos + 5], bytes[pos + 6], bytes[pos + 7]])
-            as usize;
+        let size = u32::from_le_bytes([
+            bytes[pos + 4],
+            bytes[pos + 5],
+            bytes[pos + 6],
+            bytes[pos + 7],
+        ]) as usize;
         let body = pos + 8;
         if id == b"fmt " && body + 4 <= bytes.len() {
-            rate = u32::from_le_bytes([bytes[body + 4], bytes[body + 5], bytes[body + 6], bytes[body + 7]]);
+            rate = u32::from_le_bytes([
+                bytes[body + 4],
+                bytes[body + 5],
+                bytes[body + 6],
+                bytes[body + 7],
+            ]);
         }
         if id == b"data" {
             let end = (body + size).min(bytes.len());
@@ -286,12 +294,34 @@ fn exe_on_path(name: &str) -> bool {
 fn find_player(rate: u32) -> Option<(String, Vec<String>)> {
     let r = rate.to_string();
     let candidates: [(&str, Vec<&str>); 4] = [
-        ("paplay", vec!["--raw", "--channels=1", "--rate={rate}", "--format=s16le"]),
-        ("pw-play", vec!["--rate={rate}", "--channels=1", "--format=s16", "-"]),
-        ("aplay", vec!["-q", "-r", "{rate}", "-f", "S16_LE", "-c", "1", "-"]),
+        (
+            "paplay",
+            vec!["--raw", "--channels=1", "--rate={rate}", "--format=s16le"],
+        ),
+        (
+            "pw-play",
+            vec!["--rate={rate}", "--channels=1", "--format=s16", "-"],
+        ),
+        (
+            "aplay",
+            vec!["-q", "-r", "{rate}", "-f", "S16_LE", "-c", "1", "-"],
+        ),
         (
             "ffplay",
-            vec!["-nodisp", "-autoexit", "-loglevel", "quiet", "-f", "s16le", "-ar", "{rate}", "-ac", "1", "-i", "-"],
+            vec![
+                "-nodisp",
+                "-autoexit",
+                "-loglevel",
+                "quiet",
+                "-f",
+                "s16le",
+                "-ar",
+                "{rate}",
+                "-ac",
+                "1",
+                "-i",
+                "-",
+            ],
         ),
     ];
     for (prog, args) in candidates {
@@ -320,7 +350,9 @@ fn stream_scaled(dev: &mut dyn PcmDevice, pcm: &[u8], stop: &AtomicBool) -> bool
         }
         let gain = VOLUME_X255.load(Ordering::Relaxed) as f32 / 255.0;
         let scaled: Vec<i16> = chunk
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .map(|s| {
                 let v = i16::from_le_bytes([s[0], s[1]]) as f32 * gain;
                 v.clamp(-32768.0, 32767.0) as i16
@@ -371,8 +403,7 @@ impl AlsaDevice {
             sym!("snd_pcm_open");
         let hw_malloc: unsafe extern "C" fn(&mut *mut c_void) -> c_int =
             sym!("snd_pcm_hw_params_malloc");
-        let hw_any: unsafe extern "C" fn(Pcm, *mut c_void) -> c_int =
-            sym!("snd_pcm_hw_params_any");
+        let hw_any: unsafe extern "C" fn(Pcm, *mut c_void) -> c_int = sym!("snd_pcm_hw_params_any");
         let hw_access: unsafe extern "C" fn(Pcm, *mut c_void, c_int) -> c_int =
             sym!("snd_pcm_hw_params_set_access");
         let hw_format: unsafe extern "C" fn(Pcm, *mut c_void, c_int) -> c_int =
@@ -381,15 +412,11 @@ impl AlsaDevice {
             sym!("snd_pcm_hw_params_set_channels");
         let hw_rate: unsafe extern "C" fn(Pcm, *mut c_void, c_uint, *mut c_int) -> c_int =
             sym!("snd_pcm_hw_params_set_rate");
-        let hw_params: unsafe extern "C" fn(Pcm, *mut c_void) -> c_int =
-            sym!("snd_pcm_hw_params");
-        let hw_free: unsafe extern "C" fn(*mut c_void) -> c_int =
-            sym!("snd_pcm_hw_params_free");
+        let hw_params: unsafe extern "C" fn(Pcm, *mut c_void) -> c_int = sym!("snd_pcm_hw_params");
+        let hw_free: unsafe extern "C" fn(*mut c_void) -> c_int = sym!("snd_pcm_hw_params_free");
         let prepare: unsafe extern "C" fn(Pcm) -> c_int = sym!("snd_pcm_prepare");
-        let writei: unsafe extern "C" fn(Pcm, *const c_void, u64) -> isize =
-            sym!("snd_pcm_writei");
-        let recover: unsafe extern "C" fn(Pcm, c_int, c_int) -> c_int =
-            sym!("snd_pcm_recover");
+        let writei: unsafe extern "C" fn(Pcm, *const c_void, u64) -> isize = sym!("snd_pcm_writei");
+        let recover: unsafe extern "C" fn(Pcm, c_int, c_int) -> c_int = sym!("snd_pcm_recover");
         let drop_fn: unsafe extern "C" fn(Pcm) -> c_int = sym!("snd_pcm_drop");
         let close_fn: unsafe extern "C" fn(Pcm) -> c_int = sym!("snd_pcm_close");
 
@@ -545,8 +572,7 @@ impl WaveOutDevice {
             sym!("waveOutPrepareHeader");
         let unprepare_hdr: unsafe extern "C" fn(Hwo, *mut WaveHdr, u32) -> u32 =
             sym!("waveOutUnprepareHeader");
-        let wave_write: unsafe extern "C" fn(Hwo, *mut WaveHdr, u32) -> u32 =
-            sym!("waveOutWrite");
+        let wave_write: unsafe extern "C" fn(Hwo, *mut WaveHdr, u32) -> u32 = sym!("waveOutWrite");
         let reset_fn: unsafe extern "C" fn(Hwo) -> u32 = sym!("waveOutReset");
         let close_fn: unsafe extern "C" fn(Hwo) -> u32 = sym!("waveOutClose");
 
@@ -623,7 +649,13 @@ impl PcmDevice for WaveOutDevice {
             };
             let buf = &mut self.buffers[idx];
             if buf.prepared {
-                unsafe { (self.unprepare_hdr)(self.hout, &mut buf.header, std::mem::size_of::<WaveHdr>() as u32) };
+                unsafe {
+                    (self.unprepare_hdr)(
+                        self.hout,
+                        &mut buf.header,
+                        std::mem::size_of::<WaveHdr>() as u32,
+                    )
+                };
                 buf.prepared = false;
             }
             buf.data[..chunk.len()].copy_from_slice(chunk);
@@ -632,14 +664,22 @@ impl PcmDevice for WaveOutDevice {
             buf.header.dw_bytes_recorded = 0;
             buf.header.dw_flags = 0;
             if unsafe {
-                (self.prepare_hdr)(self.hout, &mut buf.header, std::mem::size_of::<WaveHdr>() as u32)
+                (self.prepare_hdr)(
+                    self.hout,
+                    &mut buf.header,
+                    std::mem::size_of::<WaveHdr>() as u32,
+                )
             } != 0
             {
                 return false;
             }
             buf.prepared = true;
             if unsafe {
-                (self.wave_write)(self.hout, &mut buf.header, std::mem::size_of::<WaveHdr>() as u32)
+                (self.wave_write)(
+                    self.hout,
+                    &mut buf.header,
+                    std::mem::size_of::<WaveHdr>() as u32,
+                )
             } != 0
             {
                 return false;
@@ -767,10 +807,7 @@ pub fn play_theme(volume: f32) {
 }
 
 pub fn set_volume(volume: f32) {
-    VOLUME_X255.store(
-        (volume.clamp(0.0, 1.0) * 255.0) as u32,
-        Ordering::Relaxed,
-    );
+    VOLUME_X255.store((volume.clamp(0.0, 1.0) * 255.0) as u32, Ordering::Relaxed);
 }
 
 /// Stop playback and join the writer thread (device teardown happens there).

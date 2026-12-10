@@ -1,7 +1,7 @@
 use anyhow::{Context, Result};
 use logic_patcher_core::{
-    app::{ExtractConfig, PatchOptions},
     StudentIdentity,
+    app::{ExtractConfig, PatchOptions},
 };
 use std::io::{self, Write};
 
@@ -12,9 +12,7 @@ pub struct ExtractConfigCli {
     pub dry_run: bool,
 }
 
-pub fn run_extract(
-    config: ExtractConfigCli,
-) -> Result<logic_patcher_core::app::ExtractResult> {
+pub fn run_extract(config: ExtractConfigCli) -> Result<logic_patcher_core::app::ExtractResult> {
     let identity = StudentIdentity::new(config.name.clone(), config.roll.clone());
 
     let app_config = ExtractConfig {
