@@ -5,12 +5,29 @@ release tag dates.
 
 ## Unreleased
 
+### Added
+
+- Manual Windows build workflow (`.github/workflows/windows-build.yml`):
+  dispatch it from the Actions tab to download smoke-testable `.exe`
+  artifacts before tagging a release.
+- `docs/ARCHITECTURE.md`: format specification, modified UTF-8 math,
+  pipeline design, and safety invariants. The previous LaTeX
+  documentation was removed.
+
 ### Removed
 
 - Retired the Python implementation (`logic_patcher/` and its test
   suite), archived at the `python-final` git tag. The differential-test
   harness crate and its scheduled workflow were removed with it; the
   core crate's golden integration tests remain the regression net.
+
+### Fixed
+
+- GUI identity fields now scroll horizontally to follow the cursor.
+- Log lines containing emoji wrap at word boundaries instead of
+  clipping; color emoji now render in path rows and the status line.
+- Log rendering cap adapts to window height (500 minimum) with a
+  "showing last N of M lines" indicator.
 
 ## 2.0.0 - 2026-12-10
 
