@@ -12,7 +12,7 @@ permissions:
 jobs:
   build-linux:
     name: Linux (.deb + binary)
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
 
@@ -22,15 +22,21 @@ jobs:
           sudo apt-get install -y \
             libxkbcommon-dev libxkbcommon-x11-dev \
             libxcb1-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
-            libwayland-dev libvulkan-dev libfontconfig1-dev
+            libwayland-dev libvulkan-dev libfontconfig1-dev musl-tools
 
       - name: Install Rust
         uses: dtolnay/rust-toolchain@master
         with:
           toolchain: stable
+          targets: x86_64-unknown-linux-musl
 
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
+        with:
+          key: linux-ubuntu-22.04
+
+      - name: Build static Linux CLI (musl)
+        run: cargo build -p logic-patcher-cli --release --target x86_64-unknown-linux-musl
 
       - name: Build release
         run: cargo build --workspace --release --all-features
@@ -46,6 +52,11 @@ jobs:
           ./target/release/logic-patcher generate completions fish > dist/completions/logic-patcher.fish
           ./target/release/logic-patcher generate completions powershell > dist/completions/_logic-patcher.ps1
           ./target/release/logic-patcher generate manpage > dist/man/logic-patcher.1
+
+      - name: Collect portable Linux binaries
+        run: |
+          cp target/x86_64-unknown-linux-musl/release/logic-patcher dist/logic-patcher-linux-x86_64
+          cp target/release/logic-patcher-gui dist/logic-patcher-gui-linux-x86_64
 
       - name: Build Debian packages
         run: |
@@ -72,6 +83,8 @@ jobs:
 
       - name: Cache cargo
         uses: Swatinem/rust-cache@v2
+        with:
+          key: windows-crt-static
 
       - name: Build release
         run: cargo build --workspace --release --all-features

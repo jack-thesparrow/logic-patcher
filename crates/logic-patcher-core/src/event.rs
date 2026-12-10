@@ -11,39 +11,70 @@ use std::path::PathBuf;
 #[non_exhaustive]
 pub enum Event {
     /// Pipeline started with `total_files` files to process.
-    Started { total_files: usize },
+    Started {
+        /// Total number of files queued for processing.
+        total_files: usize,
+    },
 
     /// Started processing a specific file.
     FileStarted {
+        /// File being processed.
         path: PathBuf,
+        /// 1-based index of this file within the run.
         index: usize,
+        /// Total number of files in the run.
         total: usize,
     },
 
     /// Successfully patched a file.
     FilePatched {
+        /// File that was patched.
         path: PathBuf,
+        /// Identity written into the file.
         identity: StudentIdentity,
     },
 
     /// Skipped a file (with reason).
-    FileSkipped { path: PathBuf, reason: String },
+    FileSkipped {
+        /// File that was skipped.
+        path: PathBuf,
+        /// Why the file was skipped.
+        reason: String,
+    },
 
     /// Error processing a file.
-    FileError { path: PathBuf, error: String },
+    FileError {
+        /// File that failed to process.
+        path: PathBuf,
+        /// Human-readable error description.
+        error: String,
+    },
 
     /// Progress update.
-    Progress { completed: usize, total: usize },
+    Progress {
+        /// Files completed so far.
+        completed: usize,
+        /// Total files in the run.
+        total: usize,
+    },
 
     /// Byte-level progress update for a file.
     BytesProgress {
+        /// File being read or written.
         path: PathBuf,
+        /// Bytes processed so far.
         bytes_read: u64,
+        /// Total bytes in the file.
         bytes_total: u64,
     },
 
     /// Pipeline finished.
-    Finished { changed: usize, total: usize },
+    Finished {
+        /// Files actually changed.
+        changed: usize,
+        /// Total files processed.
+        total: usize,
+    },
 }
 
 impl Event {

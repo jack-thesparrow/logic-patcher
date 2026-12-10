@@ -1,5 +1,5 @@
 use crate::args::{Args, Command, ExitCode, GenerateCmd};
-use crate::extract::run_extract;
+use crate::extract::{ExtractConfigCli, run_extract};
 use crate::render::run;
 use clap::{CommandFactory, FromArgMatches};
 
@@ -43,16 +43,26 @@ fn main() {
                 dry_run,
                 ..
             } => {
-                let extract_config = crate::extract::ExtractConfig {
+                let name = if interactive && name.as_deref().is_none_or(str::is_empty) {
+                    crate::extract::prompt_input("Enter student name").unwrap_or_default()
+                } else {
+                    name.unwrap_or_default()
+                };
+                let roll = if interactive && roll.as_deref().is_none_or(str::is_empty) {
+                    crate::extract::prompt_input("Enter roll number").unwrap_or_default()
+                } else {
+                    roll.unwrap_or_default()
+                };
+
+                let extract_config = ExtractConfigCli {
                     output_dir: output.unwrap_or_else(|| {
                         std::env::current_dir()
                             .unwrap_or_default()
                             .join("logic-patcher-assets")
                     }),
-                    name: name.unwrap_or_default(),
-                    roll: roll.unwrap_or_default(),
+                    name,
+                    roll,
                     dry_run,
-                    interactive,
                 };
                 let result = run_extract(extract_config);
                 std::process::exit(match result {

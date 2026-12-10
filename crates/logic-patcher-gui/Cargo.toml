@@ -1,23 +1,32 @@
 [package]
 name = "logic-patcher-gui"
-version = "2.0.0"
-edition = "2024"
-rust-version = "1.96"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+homepage.workspace = true
 description = "Cross-platform GPU-accelerated GUI for logic-patcher"
-license = "MIT"
-repository = "https://github.com/jack-thesparrow/logic-patcher"
+
+[lints.rust]
+# OS audio FFI in pirate.rs (ALSA/WinMM via dlopen); SAFETY notes inline.
+unsafe_code = "allow"
 
 [dependencies]
 logic-patcher-core = { path = "../logic-patcher-core" }
+# Runtime dlopen for OS audio APIs (ALSA on Linux, WinMM on Windows) so the
+# pirate chiptune needs no system packages or player binaries at runtime.
+libloading = "0.8"
 anyhow = "1"
 gpui = { package = "gpui-ce", version = "0.3" }
 gpui_platform = { package = "gpui_ce_platform", version = "0.3" }
-include_dir = "0.7"
+
 open = "5"
 rfd = "0.15"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 ureq = { version = "3", features = ["json"] }
+unicode-segmentation = "1"
 
 [dev-dependencies]
 tempfile = "3"

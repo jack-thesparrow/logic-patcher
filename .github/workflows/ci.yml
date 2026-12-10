@@ -58,25 +58,23 @@ jobs:
         if: matrix.os == 'ubuntu-latest'
         run: cargo doc --workspace --all-features --no-deps
 
-  test-python:
-    name: Test Python implementation
+  msrv:
+    name: MSRV (1.95)
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
 
-      - name: Set up Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-
-      - name: Install dependencies
+      - name: Install Linux GUI system dependencies
         run: |
-          python -m venv .venv
-          . .venv/bin/activate
-          pip install -e ".[gui]"
-          pip install pytest
+          sudo apt-get update
+          sudo apt-get install -y \
+            libxkbcommon-dev libxkbcommon-x11-dev \
+            libxcb1-dev libxcb-render0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
+            libwayland-dev libvulkan-dev libfontconfig1-dev
 
-      - name: Run Python tests
-        run: |
-          . .venv/bin/activate
-          python -m pytest tests/test_core.py -v
+      # Keep in sync with rust-version in workspace Cargo.toml.
+      - name: Install Rust 1.95 toolchain
+        uses: dtolnay/rust-toolchain@1.95
+
+      - name: Check workspace builds on MSRV
+        run: cargo check --workspace --all-features

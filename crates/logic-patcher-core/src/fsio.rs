@@ -60,6 +60,9 @@ pub fn atomic_write(path: &Path, data: &[u8]) -> Result<()> {
         const MOVEFILE_REPLACE_EXISTING: u32 = 0x1;
         const MOVEFILE_WRITE_THROUGH: u32 = 0x8;
 
+        // SAFETY: both wide strings are freshly built, NUL-terminated
+        // interior buffers that outlive this call; MoveFileExW only reads
+        // them synchronously and does not retain the pointers.
         let result = unsafe {
             windows_sys::Win32::Storage::FileSystem::MoveFileExW(
                 tmp_path.as_ptr(),

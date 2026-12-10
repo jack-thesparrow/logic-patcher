@@ -1,0 +1,45 @@
+name: Windows build (manual)
+
+# Smoke-test the Windows binaries BEFORE tagging a release: run this
+# workflow manually from the Actions tab, download the artifact, test
+# the .exe files locally, and only then push a v* tag.
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build-windows:
+    name: Build Windows binaries
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: windows-manual
+
+      - name: Build release binaries
+        run: cargo build --release -p logic-patcher-cli -p logic-patcher-gui
+
+      - name: Smoke-test the CLI
+        shell: bash
+        run: |
+          ./target/release/logic-patcher.exe --version
+          ./target/release/logic-patcher.exe --help > /dev/null
+          ./target/release/logic-patcher.exe inspect "assets/exp 4/SR_flip_flop.logic"
+
+      - name: Upload binaries
+        uses: actions/upload-artifact@v4
+        with:
+          name: logic-patcher-windows
+          path: |
+            target/release/logic-patcher.exe
+            target/release/logic-patcher-gui.exe
+          if-no-files-found: error

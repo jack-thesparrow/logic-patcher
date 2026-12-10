@@ -54,3 +54,11 @@ _cli_entry.py
 # Added by cargo
 
 /target
+
+# Documentation build artifacts (docs/ holds Markdown sources only)
+docs/*.aux
+docs/*.log
+docs/*.out
+docs/*.toc
+docs/*.pdf
+docs/*.synctex.gz

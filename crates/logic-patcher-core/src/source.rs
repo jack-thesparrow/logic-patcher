@@ -34,7 +34,12 @@ pub struct FolderConfig {
 #[non_exhaustive]
 pub enum Source {
     /// Recursively (or non-recursively) scan a directory for `.logic` files.
-    Folder { root: PathBuf, config: FolderConfig },
+    Folder {
+        /// Root directory to scan.
+        root: PathBuf,
+        /// Scan configuration.
+        config: FolderConfig,
+    },
 
     /// An explicit list of file paths.
     Files(Vec<PathBuf>),
