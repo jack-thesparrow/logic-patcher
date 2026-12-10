@@ -56,6 +56,7 @@ pub struct PatcherView {
     cursor_pos: usize,
     selection_start: Option<usize>,
     input_bounds: [Option<Bounds<Pixels>>; 2],
+    input_scroll: [Pixels; 2],
     grapheme_bounds: [Vec<Bounds<Pixels>>; 2],
     menu_open: bool,
     menu_anim: f32,
@@ -115,6 +116,7 @@ impl PatcherView {
             cursor_pos: 0,
             selection_start: None,
             input_bounds: [None, None],
+            input_scroll: [px(0.0), px(0.0)],
             grapheme_bounds: std::array::from_fn(|_| Vec::new()),
             menu_open: false,
             menu_anim: 0.0,
@@ -376,7 +378,10 @@ impl PatcherView {
         if content_width <= px(0.0) {
             return length;
         }
-        let fraction = ((pointer_x - bounds.origin.x - px(10.0)) / content_width).clamp(0.0, 1.0);
+        let fraction = ((pointer_x - bounds.origin.x - px(10.0)
+            + self.input_scroll[Self::field_index(field)])
+            / content_width)
+            .clamp(0.0, 1.0);
         (fraction * length as f32).round() as usize
     }
 
@@ -1679,6 +1684,44 @@ impl PatcherView {
         theme: ThemeColors,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
+        // Horizontal scroll follows the cursor: adjust this field's offset
+        // (from last frame's painted bounds, before they are cleared below)
+        // so the caret stays inside the visible portion of the field.
+        {
+            let field_idx = Self::field_index(field);
+            if value.is_empty() {
+                self.input_scroll[field_idx] = px(0.0);
+            } else if self.active_field == Some(field)
+                && let Some(bounds) = self.input_bounds[field_idx]
+            {
+                let visible = f32::from(bounds.size.width) - 20.0;
+                let gb = &self.grapheme_bounds[field_idx];
+                if visible > 40.0 && !gb.is_empty() {
+                    let pos = self.cursor_pos.min(grapheme_count(value));
+                    let rel_start = f32::from(bounds.origin.x) + 10.0;
+                    let painted_end = {
+                        let last = gb.last().unwrap();
+                        f32::from(last.origin.x + last.size.width) - rel_start
+                    };
+                    let painted_cursor = if pos < gb.len() {
+                        f32::from(gb[pos].origin.x) - rel_start
+                    } else {
+                        painted_end
+                    };
+                    let off = f32::from(self.input_scroll[field_idx]);
+                    let text_pos = painted_cursor + off;
+                    let total = painted_end + off;
+                    let mut new_off = off;
+                    if painted_cursor < 0.0 {
+                        new_off = text_pos;
+                    } else if painted_cursor > visible - 24.0 {
+                        new_off = text_pos - (visible - 24.0);
+                    }
+                    self.input_scroll[field_idx] =
+                        px(new_off.clamp(0.0, (total - visible).max(0.0)));
+                }
+            }
+        }
         // Grapheme hit-boxes are rebuilt by prepaint later in this same frame.
         // Clearing here (render phase, before any prepaint runs) is what makes
         // the recorded bounds complete by the time mouse events are handled.
@@ -1708,6 +1751,7 @@ impl PatcherView {
             .h_full()
             .flex()
             .flex_shrink_0()
+            .ml(-self.input_scroll[Self::field_index(field)])
             .items_center()
             .text_color(theme.text)
             .font(input_font.clone())
@@ -2696,6 +2740,15 @@ impl PatcherView {
                     .iter()
                     .enumerate()
                     .map(|(idx, path)| {
+                        let path_text = path.display().to_string();
+                        let row_content: gpui::Div = if contains_emoji(&path_text) {
+                            div()
+                                .flex()
+                                .items_center()
+                                .children(emoji_run_elements(&path_text))
+                        } else {
+                            div().child(path_text)
+                        };
                         let selected = self.state.selected_indices.contains(&idx);
                         let bg = if selected {
                             theme.row_selected
@@ -2728,7 +2781,7 @@ impl PatcherView {
                                     cx.notify();
                                 }),
                             )
-                            .child(path.display().to_string())
+                            .child(row_content)
                             .into_any_element()
                     })
                     .collect()
@@ -2820,12 +2873,22 @@ impl PatcherView {
     }
 
     fn render_log_header(&self, theme: ThemeColors, cx: &mut Context<Self>) -> impl IntoElement {
+        let cap = self.log_render_cap();
+        let total = self.state.logs.len();
         div()
             .flex_shrink_0()
             .flex()
             .items_center()
             .justify_between()
             .child(div().text_size(px(12.0)).child("Output Log"))
+            .when(total > cap, |el| {
+                el.child(
+                    div()
+                        .text_size(px(10.0))
+                        .text_color(theme.text_muted)
+                        .child(format!("showing last {cap} of {total} lines")),
+                )
+            })
             .child(
                 div()
                     .flex()
@@ -2871,6 +2934,13 @@ impl PatcherView {
             )
     }
 
+    /// How many log lines to render: at least 500, and at least ~3 screens
+    /// worth at the current log height so taller windows show more history.
+    fn log_render_cap(&self) -> usize {
+        let view_h = f32::from(self.log_scroll_handle.bounds().size.height);
+        ((view_h / 17.0) as usize * 3).max(500)
+    }
+
     fn render_log_view(&self, theme: ThemeColors, cx: &mut Context<Self>) -> impl IntoElement {
         let max_y = f32::from(self.log_scroll_handle.max_offset().y);
         let cur_y = (-f32::from(self.log_scroll_handle.offset().y)).clamp(0.0, max_y.max(0.0));
@@ -2903,44 +2973,50 @@ impl PatcherView {
                     .flex_col()
                     .gap(px(2.0))
                     .overflow_y_scroll()
-                    // Cap rendered lines: building thousands of divs every
-                    // frame is what made window drag-resize feel laggy.
-                    // Copy/Clear still operate on the full log in state.
+                    // Cap rendered lines (adaptively, see log_render_cap):
+                    // building thousands of divs every frame is what made
+                    // window drag-resize feel laggy. Copy/Clear still
+                    // operate on the full log in state.
                     .children(
-                        self.state.logs[self.state.logs.len().saturating_sub(500)..]
+                        self.state.logs
+                            [self.state.logs.len().saturating_sub(self.log_render_cap())..]
                             .iter()
                             .map(|entry| {
                                 let color = theme.log_color(entry.kind);
-                                let runs = emoji_runs(&entry.text);
-                                if runs.len() <= 1 {
+                                if !contains_emoji(&entry.text) {
                                     div()
                                         .flex_shrink_0()
                                         .text_size(px(12.0))
                                         .text_color(color)
                                         .child(entry.text.clone())
                                 } else {
-                                    // Emoji runs get the color-emoji font as
-                                    // primary (same fix as the name/roll
+                                    // Emoji tokens get the color-emoji font
+                                    // as primary (same fix as the name/roll
                                     // inputs); as a fallback it loses to
                                     // monochrome symbol fonts and renders
-                                    // whitewashed.
+                                    // whitewashed. Word-sized tokens in a
+                                    // wrapping flex row let long lines wrap
+                                    // at spaces instead of clipping.
                                     div()
                                         .flex_shrink_0()
                                         .flex()
+                                        .flex_wrap()
                                         .items_center()
                                         .text_size(px(12.0))
                                         .text_color(color)
-                                        .children(runs.into_iter().map(|(text, emoji)| {
-                                            div()
-                                                .flex_shrink_0()
-                                                .whitespace_nowrap()
-                                                .font(if emoji {
-                                                    emoji_font()
-                                                } else {
-                                                    text_input_font()
-                                                })
-                                                .child(text)
-                                        }))
+                                        .children(wrap_tokens(&entry.text).into_iter().map(
+                                            |(text, emoji)| {
+                                                div()
+                                                    .flex_shrink_1()
+                                                    .min_w(px(0.0))
+                                                    .font(if emoji {
+                                                        emoji_font()
+                                                    } else {
+                                                        text_input_font()
+                                                    })
+                                                    .child(text)
+                                            },
+                                        ))
                                 }
                             }),
                     ),
@@ -3104,6 +3180,15 @@ impl PatcherView {
         } else {
             self.state.status_text.clone()
         };
+        let status_content: gpui::Div = if contains_emoji(&status_display) {
+            div()
+                .h_full()
+                .flex()
+                .items_center()
+                .children(emoji_run_elements(&status_display))
+        } else {
+            div().child(status_display)
+        };
 
         div()
             .flex_shrink_0()
@@ -3119,7 +3204,7 @@ impl PatcherView {
                     .text_size(px(11.0))
                     .text_color(theme.text_muted)
                     .overflow_hidden()
-                    .child(status_display),
+                    .child(status_content),
             )
             .child(
                 div()
@@ -4402,6 +4487,53 @@ fn emoji_runs(text: &str) -> Vec<(String, bool)> {
     runs
 }
 
+/// Like `emoji_runs`, but non-emoji runs are further split after each
+/// space so a flex-wrap container can break lines at word boundaries
+/// instead of clipping (used for log lines containing emoji).
+fn wrap_tokens(text: &str) -> Vec<(String, bool)> {
+    let mut tokens: Vec<(String, bool)> = Vec::new();
+    for (run, emoji) in emoji_runs(text) {
+        if emoji {
+            tokens.push((run, true));
+            continue;
+        }
+        let mut cur = String::new();
+        for ch in run.chars() {
+            cur.push(ch);
+            if ch == ' ' && !cur.is_empty() {
+                tokens.push((std::mem::take(&mut cur), false));
+            }
+        }
+        if !cur.is_empty() {
+            tokens.push((cur, false));
+        }
+    }
+    tokens
+}
+
+fn contains_emoji(text: &str) -> bool {
+    !text.is_ascii() && emoji_runs(text).iter().any(|(_, emoji)| *emoji)
+}
+
+/// Run divs with the color-emoji font applied to emoji runs (see
+/// `emoji_font`). For single-line, no-wrap surfaces (path rows, status).
+fn emoji_run_elements(text: &str) -> Vec<gpui::Div> {
+    emoji_runs(text)
+        .into_iter()
+        .map(|(text, emoji)| {
+            div()
+                .flex_shrink_0()
+                .whitespace_nowrap()
+                .font(if emoji {
+                    emoji_font()
+                } else {
+                    text_input_font()
+                })
+                .child(text)
+        })
+        .collect()
+}
+
 fn grapheme_count(text: &str) -> usize {
     text.graphemes(true).count()
 }
@@ -4507,8 +4639,8 @@ fn open_about_window(
 #[cfg(test)]
 mod text_editing_tests {
     use super::{
-        display_grapheme, emoji_runs, grapheme_byte_offset, grapheme_count, is_emoji_grapheme,
-        word_backward, word_forward,
+        contains_emoji, display_grapheme, emoji_runs, grapheme_byte_offset, grapheme_count,
+        is_emoji_grapheme, word_backward, word_forward, wrap_tokens,
     };
 
     #[test]
@@ -4573,5 +4705,22 @@ mod text_editing_tests {
                 ("b".to_string(), false),
             ]
         );
+    }
+
+    #[test]
+    fn wrap_tokens_split_at_spaces() {
+        assert_eq!(
+            wrap_tokens("patched 😀 file one two"),
+            vec![
+                ("patched ".to_string(), false),
+                ("😀".to_string(), true),
+                (" ".to_string(), false),
+                ("file ".to_string(), false),
+                ("one ".to_string(), false),
+                ("two".to_string(), false),
+            ]
+        );
+        assert!(!contains_emoji("plain ascii log line"));
+        assert!(contains_emoji("done 😀"));
     }
 }
