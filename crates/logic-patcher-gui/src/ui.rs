@@ -1182,7 +1182,44 @@ impl PatcherView {
                                 this.menu_open = !this.menu_open;
                                 cx.notify();
                             }))
-                            .child(if self.menu_open { "×" } else { "☰" }),
+                            // Drawn bars, not the U+2630 glyph: it is missing
+                            // from the Windows font fallback chain and
+                            // renders as a placeholder box there.
+                            .child(if self.menu_open {
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .child("×")
+                                    .into_any_element()
+                            } else {
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(2.5))
+                                    .child(
+                                        div()
+                                            .w(px(13.0))
+                                            .h(px(1.8))
+                                            .rounded(px(1.0))
+                                            .bg(theme.text_muted),
+                                    )
+                                    .child(
+                                        div()
+                                            .w(px(13.0))
+                                            .h(px(1.8))
+                                            .rounded(px(1.0))
+                                            .bg(theme.text_muted),
+                                    )
+                                    .child(
+                                        div()
+                                            .w(px(13.0))
+                                            .h(px(1.8))
+                                            .rounded(px(1.0))
+                                            .bg(theme.text_muted),
+                                    )
+                                    .into_any_element()
+                            }),
                     )
                     .child(
                         div()

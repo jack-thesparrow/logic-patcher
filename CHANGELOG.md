@@ -25,6 +25,8 @@ release tag dates.
 
 - Windows GUI binary now embeds the application icon (Explorer,
   taskbar, and Alt-Tab show it instead of the default placeholder).
+- Hamburger button icon is drawn as three bars instead of the U+2630
+  glyph, which rendered as a placeholder box on Windows.
 
 - GUI identity fields now scroll horizontally to follow the cursor.
 - Log lines containing emoji wrap at word boundaries instead of
