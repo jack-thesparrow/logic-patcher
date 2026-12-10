@@ -12,7 +12,7 @@ every other byte in the file untouched.
 By default, patched files are written to a separate output directory; your
 originals are not modified.
 
-> [!WARNING]
+> [!CAUTION]
 > **Disclaimer & Important Notes**
 >
 > This tool is a **personal utility** for editing the name and roll-number metadata fields inside `.logic` files that **you yourself created** with the IIT Kharagpur Computer Organisation and Architecture Virtual Lab simulator.
@@ -69,6 +69,9 @@ Prebuilt binaries are attached to each
   `logic-patcher-linux-x86_64` / `logic-patcher-gui-linux-x86_64` binaries.
 - Windows: `logic-patcher-windows-x86_64.exe` and
   `logic-patcher-gui-windows-x86_64.exe`. No installation needed.
+  Double-click `logic-patcher-gui-windows-x86_64.exe` (rename it to
+  `logic-patcher-gui.exe` if you like) to open the GUI;
+  `logic-patcher-windows-x86_64.exe` is the command-line tool.
 
 The Linux GUI binary needs the usual desktop libraries (Wayland/X11,
 Vulkan, fontconfig); the `.deb` declares them for you.

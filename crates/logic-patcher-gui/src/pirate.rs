@@ -1,22 +1,26 @@
 //! Hidden pirate easter egg: pixel-art maps, phrases, presentation-layer
 //! status mapping, and the chiptune player. Entirely cosmetic — nothing
-//! here touches patching, state, or the core engine. Pirate Mode is
-//! unlocked per session (see `unlock_session`) and audio only ever starts
-//! from an explicit unlock action in the About window.
+//! here touches patching, state, or the core engine. Pirate Mode lives
+//! only in the About window where it was unlocked (see `set_active`),
+//! and audio only ever starts from an explicit unlock action there or
+//! via the hidden shortcut.
 
 use gpui::{Div, ParentElement, Rgba, Styled, div, px, rgb};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-static UNLOCKED: AtomicBool = AtomicBool::new(false);
+/// Whether Pirate Mode is currently on screen (an About window is in
+/// Pirate/Unlocking mode). The contextual pirate status messages in the
+/// main window follow this, not the merely-ever-unlocked past.
+static ACTIVE: AtomicBool = AtomicBool::new(false);
 
-pub fn is_unlocked() -> bool {
-    UNLOCKED.load(Ordering::Relaxed)
+pub fn is_active() -> bool {
+    ACTIVE.load(Ordering::Relaxed)
 }
 
-pub fn unlock_session() {
-    UNLOCKED.store(true, Ordering::Relaxed);
+pub fn set_active(active: bool) {
+    ACTIVE.store(active, Ordering::Relaxed);
 }
 
 pub const PARROT_PHRASES: [&str; 4] = [

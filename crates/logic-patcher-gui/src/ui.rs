@@ -263,8 +263,9 @@ impl PatcherView {
             && event.keystroke.modifiers.shift
             && event.keystroke.key.as_str() == "p"
         {
-            // Hidden Pirate Mode shortcut (no visible affordance anywhere).
-            crate::pirate::unlock_session();
+            // Hidden shortcut (no visible affordance anywhere): opens About
+            // directly in its hidden mode for this window only.
+            crate::pirate::set_active(true);
             open_about_window_for(self.accent_theme, true, window, cx);
             return;
         }
@@ -1182,7 +1183,44 @@ impl PatcherView {
                                 this.menu_open = !this.menu_open;
                                 cx.notify();
                             }))
-                            .child(if self.menu_open { "×" } else { "☰" }),
+                            // Drawn bars, not the U+2630 glyph: it is missing
+                            // from the Windows font fallback chain and
+                            // renders as a placeholder box there.
+                            .child(if self.menu_open {
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .justify_center()
+                                    .child("×")
+                                    .into_any_element()
+                            } else {
+                                div()
+                                    .flex()
+                                    .flex_col()
+                                    .gap(px(2.5))
+                                    .child(
+                                        div()
+                                            .w(px(13.0))
+                                            .h(px(1.8))
+                                            .rounded(px(1.0))
+                                            .bg(theme.text_muted),
+                                    )
+                                    .child(
+                                        div()
+                                            .w(px(13.0))
+                                            .h(px(1.8))
+                                            .rounded(px(1.0))
+                                            .bg(theme.text_muted),
+                                    )
+                                    .child(
+                                        div()
+                                            .w(px(13.0))
+                                            .h(px(1.8))
+                                            .rounded(px(1.0))
+                                            .bg(theme.text_muted),
+                                    )
+                                    .into_any_element()
+                            }),
                     )
                     .child(
                         div()
@@ -1456,13 +1494,11 @@ impl PatcherView {
                                     .on_click(cx.listener(|this, _, window, cx| {
                                         this.menu_open = false;
                                         this.theme_submenu_open = false;
-                                        let pirate_initial = crate::pirate::is_unlocked();
-                                        open_about_window_for(
-                                            this.accent_theme,
-                                            pirate_initial,
-                                            window,
-                                            cx,
-                                        );
+                                        // Reopening About always starts on the
+                                        // normal page; the hidden mode only
+                                        // appears in a window where it was
+                                        // unlocked.
+                                        open_about_window_for(this.accent_theme, false, window, cx);
                                         cx.notify();
                                     }))
                                     .child("About Logic Patcher"),
@@ -3175,7 +3211,7 @@ impl PatcherView {
 
         // Pirate Mode recolours ordinary status text at presentation time;
         // the underlying state strings are untouched.
-        let status_display = if crate::pirate::is_unlocked() {
+        let status_display = if crate::pirate::is_active() {
             crate::pirate::status_message(&self.state.status_text, running)
         } else {
             self.state.status_text.clone()
@@ -3352,7 +3388,7 @@ impl AboutView {
         .detach();
 
         if pirate_initial {
-            crate::pirate::unlock_session();
+            crate::pirate::set_active(true);
             crate::pirate::play_theme(0.8);
         }
         let now = std::time::Instant::now();
@@ -3394,7 +3430,7 @@ impl AboutView {
         if self.mode != AboutMode::Normal {
             return;
         }
-        crate::pirate::unlock_session();
+        crate::pirate::set_active(true);
         self.mode = AboutMode::Unlocking;
         self.unlock_start = std::time::Instant::now();
         self.pirate_epoch = self.unlock_start;
@@ -3449,7 +3485,9 @@ impl AboutView {
 
 impl Drop for AboutView {
     fn drop(&mut self) {
-        // Closing the About window always silences the chiptune.
+        // Closing the About window always silences the chiptune and
+        // deactivates the hidden mode for the main window's status line.
+        crate::pirate::set_active(false);
         crate::pirate::stop_theme();
     }
 }
@@ -4105,6 +4143,7 @@ impl AboutView {
                                 this.mode = AboutMode::Normal;
                                 this.pirate_resized = false;
                                 this.volume_dragging = false;
+                                crate::pirate::set_active(false);
                                 crate::pirate::stop_theme();
                                 window.resize(size(px(400.0), px(225.0)));
                                 cx.notify();
