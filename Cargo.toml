@@ -4,7 +4,6 @@ members = [
     "crates/logic-patcher-core",
     "crates/logic-patcher-cli",
     "crates/logic-patcher-gui",
-    "crates/logic-patcher-harness",
 ]
 
 [workspace.package]

@@ -190,11 +190,10 @@ The workspace:
 crates/logic-patcher-core/   library: format parsing, pipeline, app layer
 crates/logic-patcher-cli/    the `logic-patcher` binary
 crates/logic-patcher-gui/    the `logic-patcher-gui` binary (GPUI)
-crates/logic-patcher-harness/ differential test harness vs. the Python port
 ```
 
-An earlier Python implementation still lives in `logic_patcher/` and is
-exercised by the harness; the Rust workspace is the supported
+The earlier Python implementation is retired and archived at the
+`python-final` git tag; the Rust workspace is the only supported
 implementation.
 
 ## License

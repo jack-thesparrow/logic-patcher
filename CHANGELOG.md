@@ -3,11 +3,20 @@
 All notable changes to logic-patcher are recorded here. Dates follow the
 release tag dates.
 
+## Unreleased
+
+### Removed
+
+- Retired the Python implementation (`logic_patcher/` and its test
+  suite), archived at the `python-final` git tag. The differential-test
+  harness crate and its scheduled workflow were removed with it; the
+  core crate's golden integration tests remain the regression net.
+
 ## 2.0.0 - 2026-12-10
 
-The Rust rewrite. The Python implementation remains in the tree as a
-reference and differential-test oracle; the Rust workspace is now the
-supported implementation.
+The Rust rewrite. The Python implementation was retained at this point
+as a reference and differential-test oracle; it has since been retired
+(see Unreleased).
 
 ### Core library (`logic-patcher-core`)
 
