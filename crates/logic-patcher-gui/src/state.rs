@@ -68,7 +68,7 @@ impl Default for PatchOptions {
         Self {
             recursive: true,
             follow_symlinks: false,
-            preserve_structure: false,
+            preserve_structure: true,
             dry_run: false,
             in_place: false,
             parallel: true,
@@ -255,6 +255,14 @@ impl PatcherState {
     pub fn clear_paths(&mut self) {
         self.active_paths_mut().clear();
         self.selected_indices.clear();
+    }
+
+    /// Replace a path at the given index with one or more new paths.
+    pub fn replace_path(&mut self, index: usize, new_path: PathBuf) {
+        let target = self.active_paths_mut();
+        if index < target.len() {
+            target[index] = new_path;
+        }
     }
 
     /// Mark the state as starting a new run.

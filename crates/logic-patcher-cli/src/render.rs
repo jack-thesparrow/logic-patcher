@@ -1,7 +1,8 @@
 use crate::args::ExitCode;
 use indicatif::{ProgressBar, ProgressStyle};
 use logic_patcher_core::{
-    CancelToken, Event, FolderConfig, Pipeline, Source, StudentIdentity, Summary,
+    app::{PatchConfig, PatchOptions, PatchSource},
+    CancelToken, Event, FolderConfig, StudentIdentity, Summary,
 };
 use owo_colors::OwoColorize;
 use serde::{Deserialize, Serialize};
@@ -40,14 +41,16 @@ pub fn run(args: &crate::args::Args) -> Result<Summary, ExitCode> {
     })?;
 
     let folder = args.folder.as_deref().map(expand_tilde);
-    let source = if let Some(folder) = &folder {
-        let config = FolderConfig {
-            recursive: args.recursive(),
-            follow_symlinks: args.follow_symlinks,
-        };
-        Source::folder_with_config(folder, config)
+    let source = if let Some(folder) = folder {
+        PatchSource::Folder {
+            path: folder,
+            config: FolderConfig {
+                recursive: args.recursive(),
+                follow_symlinks: args.follow_symlinks,
+            },
+        }
     } else {
-        Source::files(args.files.iter().map(|path| expand_tilde(path)))
+        PatchSource::Files(args.files.iter().map(|path| expand_tilde(path)).collect())
     };
 
     let start = Instant::now();
@@ -64,18 +67,25 @@ pub fn run(args: &crate::args::Args) -> Result<Summary, ExitCode> {
         ExitCode::Error
     })?;
 
-    let pipeline = Pipeline::new(source, output_dir.clone(), identity)
-        .with_parallel(args.parallel())
-        .with_workers(args.jobs)
-        .with_cancellation(cancel)
-        .with_dry_run(args.dry_run)
-        .with_preserve_structure(args.preserve_structure, folder)
-        .with_in_place(args.in_place, args.backup_dir.clone(), args.yes)
-        .with_event_handler({
+    let config = PatchConfig {
+        identity,
+        source,
+        output_dir: output_dir.clone(),
+        options: PatchOptions {
+            parallel: args.parallel(),
+            workers: Some(args.jobs),
+            dry_run: args.dry_run,
+            preserve_structure: args.preserve_structure,
+            in_place: args.in_place,
+            backup_dir: args.backup_dir.clone(),
+            force: args.yes,
+        },
+        cancel,
+        on_event: Some({
             let json_results = json_results.clone();
             let output_dir = output_dir.clone();
             let progress_bar = progress_bar.clone();
-            move |e| {
+            Box::new(move |e| {
                 if json_enabled {
                     json_results
                         .lock()
@@ -121,10 +131,11 @@ pub fn run(args: &crate::args::Args) -> Result<Summary, ExitCode> {
                 if !quiet && !matches!(e, Event::Progress { .. } | Event::BytesProgress { .. }) {
                     print_event(&e);
                 }
-            }
-        });
+            })
+        }),
+    };
 
-    let summary = pipeline.run().map_err(|e| {
+    let result = logic_patcher_core::app::run_patch(config).map_err(|e| {
         eprintln!("error: {e}");
         ExitCode::Error
     })?;
@@ -133,18 +144,18 @@ pub fn run(args: &crate::args::Args) -> Result<Summary, ExitCode> {
 
     if args.json {
         let results = json_results.lock().unwrap().clone();
-        print_json_summary(&summary, elapsed, &results);
+        print_json_summary(&result.summary, elapsed, &results);
     } else if !args.quiet {
-        print_final_summary(&summary, elapsed);
+        print_final_summary(&result.summary, elapsed);
     }
 
     if let Some(hook_cmd) = &args.post_hook
-        && let Err(err) = run_post_hook(hook_cmd, &summary, elapsed)
+        && let Err(err) = run_post_hook(hook_cmd, &result.summary, elapsed)
     {
         eprintln!("warning: post-hook failed: {err}");
     }
 
-    determine_exit_code(&summary)
+    determine_exit_code(&result.summary)
 }
 
 fn expand_tilde(path: &Path) -> PathBuf {

@@ -38,6 +38,7 @@
 //! println!("Patched {}/{} files", summary.changed, summary.total);
 //! ```
 
+pub mod app;
 pub mod error;
 pub mod event;
 pub mod format;
@@ -49,6 +50,7 @@ pub mod outcome;
 pub mod pipeline;
 pub mod source;
 
+pub use app::*;
 pub use error::*;
 pub use event::*;
 pub use format::*;

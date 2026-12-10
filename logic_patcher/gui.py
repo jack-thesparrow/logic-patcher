@@ -92,6 +92,7 @@ def _app_icon():
 
 class _DropList(QListWidget):
     paths_dropped = Signal(list)
+    item_double_clicked = Signal(str)
 
     def __init__(self, parent=None):
         super().__init__(parent)
@@ -118,6 +119,12 @@ class _DropList(QListWidget):
             event.acceptProposedAction()
         else:
             super().dropEvent(event)
+
+    def mouseDoubleClickEvent(self, event):
+        item = self.itemAt(event.pos())
+        if item:
+            self.item_double_clicked.emit(item.text())
+        super().mouseDoubleClickEvent(event)
 
 
 # ---------------------------------------------------------------------------
@@ -319,13 +326,15 @@ class _MainWindow(QMainWindow):
         self.path_list.setMinimumHeight(110)
         self.path_list.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
         self.path_list.paths_dropped.connect(self._on_paths_dropped)
+        self.path_list.item_double_clicked.connect(self._on_item_double_clicked)
         main.addWidget(self.path_list, stretch=2)
 
         self._drop_hint = QLabel("Drop folders here")
         self._drop_hint.setAlignment(Qt.AlignCenter)
         self._drop_hint.setStyleSheet("color: gray; font-style: italic;")
         self._drop_hint.setParent(self.path_list)
-        self._drop_hint.setAttribute(Qt.WA_TransparentForMouseEvents)
+        self._drop_hint.setCursor(Qt.PointingHandCursor)
+        self._drop_hint.installEventFilter(self)
         self.path_list.model().rowsInserted.connect(self._sync_hint)
         self.path_list.model().rowsRemoved.connect(self._sync_hint)
         self._sync_hint()
@@ -423,6 +432,12 @@ class _MainWindow(QMainWindow):
         self._drop_hint.setVisible(self.path_list.count() == 0)
         self._reposition_hint()
 
+    def eventFilter(self, obj, event):
+        if obj is self._drop_hint and event.type() == event.Type.MouseButtonDblClick:
+            self._add_paths()
+            return True
+        return super().eventFilter(obj, event)
+
     # ------------------------------------------------------------------
     # Mode
     # ------------------------------------------------------------------
@@ -448,10 +463,12 @@ class _MainWindow(QMainWindow):
 
     def _add_paths(self):
         if self._mode == "folder":
-            folder = QFileDialog.getExistingDirectory(
-                self, "Select Folder", "", QFileDialog.Option.ShowDirsOnly,
-            )
-            if folder:
+            dlg = QFileDialog(self, "Select Folder")
+            dlg.setFileMode(QFileDialog.FileMode.Directory)
+            dlg.setOption(QFileDialog.Option.ShowDirsOnly)
+            dlg.setOption(QFileDialog.Option.DontUseNativeDialog)
+            if dlg.exec():
+                folder = dlg.selectedFiles()[0]
                 self._add_if_new(folder)
         else:
             dlg = QFileDialog(self, "Select .logic Files")
@@ -479,6 +496,46 @@ class _MainWindow(QMainWindow):
     def _remove_selected(self):
         for item in self.path_list.selectedItems():
             self.path_list.takeItem(self.path_list.row(item))
+
+    def _on_item_double_clicked(self, path):
+        if self._mode == "folder":
+            if os.path.isdir(path):
+                dlg = QFileDialog(self, "Select Folder")
+                dlg.setFileMode(QFileDialog.FileMode.Directory)
+                dlg.setOption(QFileDialog.Option.ShowDirsOnly)
+                dlg.setOption(QFileDialog.Option.DontUseNativeDialog)
+                dlg.setDirectory(path)
+                if dlg.exec():
+                    new_folder = dlg.selectedFiles()[0]
+                    self._replace_path(path, new_folder)
+        else:
+            if os.path.isfile(path) and path.endswith(".logic"):
+                dlg = QFileDialog(self, "Select .logic File")
+                dlg.setFileMode(QFileDialog.FileMode.ExistingFile)
+                dlg.setNameFilters(["Logic Files (*.logic)", "All Files (*)"])
+                dlg.setOption(QFileDialog.Option.DontUseNativeDialog)
+                dlg.setDirectory(os.path.dirname(path))
+                if dlg.exec():
+                    new_file = dlg.selectedFiles()[0]
+                    self._replace_path(path, new_file)
+            elif os.path.isdir(path):
+                dlg = QFileDialog(self, "Select Folder")
+                dlg.setFileMode(QFileDialog.FileMode.Directory)
+                dlg.setOption(QFileDialog.Option.ShowDirsOnly)
+                dlg.setOption(QFileDialog.Option.DontUseNativeDialog)
+                dlg.setDirectory(path)
+                if dlg.exec():
+                    new_folder = dlg.selectedFiles()[0]
+                    for root, _, files in os.walk(new_folder):
+                        for fname in sorted(files):
+                            if fname.endswith(".logic"):
+                                self._add_if_new(os.path.join(root, fname))
+
+    def _replace_path(self, old_path, new_path):
+        for i in range(self.path_list.count()):
+            if self.path_list.item(i).text() == old_path:
+                self.path_list.item(i).setText(new_path)
+                break
 
     # ------------------------------------------------------------------
     # Controls state
