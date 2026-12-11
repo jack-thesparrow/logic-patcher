@@ -485,7 +485,11 @@ impl Pipeline {
     }
 }
 
-fn default_workers() -> usize {
+/// Default worker count for parallel processing: four times the
+/// available parallelism, clamped to `1..=32`. Shared by the pipeline,
+/// the app layer, and the CLI's `--jobs` default.
+#[must_use]
+pub fn default_workers() -> usize {
     (std::thread::available_parallelism()
         .map_or(1, usize::from)
         .saturating_mul(4))
@@ -551,30 +555,14 @@ mod tests {
     use super::*;
     use crate::identity::StudentIdentity;
     use crate::source::Source;
+    use crate::test_support::logic_file;
     use std::fs;
     use tempfile::tempdir;
-
-    fn make_logic_file(dir: &Path, name: &str, roll: &str) -> PathBuf {
-        use crate::format::anchor::ANCHOR_PREFIX;
-        use crate::format::tags::{TC_NULL, TC_STRING};
-        use crate::mutf8::encode;
-        let raw = format!("{} {}", name, roll);
-        let payload = encode(&raw);
-        let mut data = Vec::with_capacity(ANCHOR_PREFIX.len() + 6 + 3 + payload.len());
-        data.extend_from_slice(ANCHOR_PREFIX);
-        data.extend_from_slice(&[TC_NULL; 6]);
-        data.push(TC_STRING);
-        data.extend_from_slice(&(payload.len() as u16).to_be_bytes());
-        data.extend_from_slice(&payload);
-        let file = dir.join(format!("{}_{}.logic", name, roll));
-        fs::write(&file, &data).unwrap();
-        file
-    }
 
     #[test]
     fn pipeline_processes_single_file() {
         let dir = tempdir().unwrap();
-        make_logic_file(dir.path(), "Old", "BT24CS001");
+        logic_file(dir.path(), "Old", "BT24CS001");
         let out = tempdir().unwrap();
 
         let source = Source::folder(dir.path());
@@ -590,7 +578,7 @@ mod tests {
     #[test]
     fn pipeline_skips_non_logic_files() {
         let dir = tempdir().unwrap();
-        make_logic_file(dir.path(), "Old", "BT24CS001");
+        logic_file(dir.path(), "Old", "BT24CS001");
         fs::write(dir.path().join("readme.txt"), b"ignore").unwrap();
         let out = tempdir().unwrap();
 
@@ -607,7 +595,7 @@ mod tests {
     fn pipeline_skips_files_that_already_have_the_requested_identity() {
         let input = tempdir().unwrap();
         let output = tempdir().unwrap();
-        make_logic_file(input.path(), "New", "BT24CS999");
+        logic_file(input.path(), "New", "BT24CS999");
 
         let pipeline = Pipeline::new(
             Source::folder(input.path()),
@@ -625,7 +613,7 @@ mod tests {
     fn pipeline_honors_preexisting_cancellation() {
         let input = tempdir().unwrap();
         let output = tempdir().unwrap();
-        make_logic_file(input.path(), "Old", "BT24CS001");
+        logic_file(input.path(), "Old", "BT24CS001");
 
         let cancel = CancelToken::default();
         cancel.cancel();
@@ -651,8 +639,8 @@ mod tests {
         let input = tempdir().unwrap();
         let output = tempdir().unwrap();
         // Files are sorted lexicographically: "New_*" comes before "Old_*"
-        make_logic_file(input.path(), "Old", "BT24CS001");
-        make_logic_file(input.path(), "New", "BT24CS999");
+        logic_file(input.path(), "Old", "BT24CS001");
+        logic_file(input.path(), "New", "BT24CS999");
 
         let pipeline = Pipeline::new(
             Source::folder(input.path()),
@@ -673,9 +661,9 @@ mod tests {
 
         let input = tempdir().unwrap();
         let output = tempdir().unwrap();
-        make_logic_file(input.path(), "One", "BT24CS001");
-        make_logic_file(input.path(), "Two", "BT24CS002");
-        make_logic_file(input.path(), "Three", "BT24CS003");
+        logic_file(input.path(), "One", "BT24CS001");
+        logic_file(input.path(), "Two", "BT24CS002");
+        logic_file(input.path(), "Three", "BT24CS003");
 
         let progress_steps = Arc::new(Mutex::new(Vec::new()));
         let progress_clone = Arc::clone(&progress_steps);
@@ -706,7 +694,7 @@ mod tests {
     fn already_current_file_is_copied_to_output_unchanged() {
         let input = tempdir().unwrap();
         let output = tempdir().unwrap();
-        let src = make_logic_file(input.path(), "Same", "BT24CS001");
+        let src = logic_file(input.path(), "Same", "BT24CS001");
 
         let pipeline = Pipeline::new(
             Source::folder(input.path()),

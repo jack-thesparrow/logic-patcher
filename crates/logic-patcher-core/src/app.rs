@@ -6,7 +6,7 @@
 
 use crate::{
     CancelToken, Event, FileOutcome, FolderConfig, Pipeline, Source, StudentIdentity, Summary,
-    is_logic_file, read_binary, read_student_identity,
+    default_workers, is_logic_file, read_binary, read_student_identity,
 };
 use include_dir::{Dir, include_dir};
 use std::fs;
@@ -210,18 +210,7 @@ pub fn run_extract(config: ExtractConfig) -> Result<ExtractResult, AppError> {
     }
 
     // Run pipeline on extracted files
-    let folder_cfg = FolderConfig {
-        recursive: true,
-        follow_symlinks: false,
-    };
-    let source = Source::folder_with_config(&config.output_dir, folder_cfg);
-
-    let mut pipeline = Pipeline::new(source, config.output_dir.clone(), config.identity)
-        .with_parallel(config.options.parallel)
-        .with_workers(config.options.workers.unwrap_or_else(default_workers))
-        .with_dry_run(config.options.dry_run)
-        .with_in_place(true, None, true)
-        .with_cancellation(config.cancel);
+    let mut pipeline = extract_pipeline(&config);
 
     if let Some(handler) = config.on_event {
         pipeline = pipeline.with_event_handler(handler);
@@ -352,20 +341,7 @@ pub fn spawn_extract_job(config: ExtractConfig) -> Receiver<Event> {
             return;
         }
 
-        let folder_cfg = FolderConfig {
-            recursive: true,
-            follow_symlinks: false,
-        };
-        let mut pipeline = Pipeline::new(
-            Source::folder_with_config(&config.output_dir, folder_cfg),
-            config.output_dir.clone(),
-            config.identity,
-        )
-        .with_parallel(config.options.parallel)
-        .with_workers(config.options.workers.unwrap_or_else(default_workers))
-        .with_dry_run(config.options.dry_run)
-        .with_in_place(true, None, true)
-        .with_cancellation(config.cancel);
+        let mut pipeline = extract_pipeline(&config);
 
         // Compose handlers: forward every event to the channel and also
         // invoke the caller's handler (see spawn_patch_job).
@@ -427,6 +403,26 @@ fn build_pipeline(config: &PatchConfig) -> Result<Pipeline, AppError> {
             )
             .with_cancellation(config.cancel.clone()),
     )
+}
+
+/// Build the pipeline that patches freshly-extracted assets in place.
+/// Shared by `run_extract` and `spawn_extract_job` so the two cannot drift;
+/// callers attach their own event handler afterwards.
+fn extract_pipeline(config: &ExtractConfig) -> Pipeline {
+    let folder_cfg = FolderConfig {
+        recursive: true,
+        follow_symlinks: false,
+    };
+    Pipeline::new(
+        Source::folder_with_config(&config.output_dir, folder_cfg),
+        config.output_dir.clone(),
+        config.identity.clone(),
+    )
+    .with_parallel(config.options.parallel)
+    .with_workers(config.options.workers.unwrap_or_else(default_workers))
+    .with_dry_run(config.options.dry_run)
+    .with_in_place(true, None, true)
+    .with_cancellation(config.cancel.clone())
 }
 
 /// Validate the identity, prepare the output directory and write the bundled
@@ -494,13 +490,6 @@ fn ensure_logic_file(path: &Path) -> Result<(), AppError> {
     }
 }
 
-fn default_workers() -> usize {
-    (std::thread::available_parallelism()
-        .map_or(1, usize::from)
-        .saturating_mul(4))
-    .clamp(1, 32)
-}
-
 /// Errors that can occur in the application layer.
 #[derive(Debug, thiserror::Error)]
 pub enum AppError {
@@ -553,30 +542,14 @@ impl From<std::io::Error> for AppError {
 mod tests {
     use super::*;
     use crate::identity::StudentIdentity;
+    use crate::test_support::logic_file;
     use std::fs;
     use tempfile::tempdir;
-
-    fn make_logic_file(dir: &Path, name: &str, roll: &str) -> PathBuf {
-        use crate::format::anchor::ANCHOR_PREFIX;
-        use crate::format::tags::{TC_NULL, TC_STRING};
-        use crate::mutf8::encode;
-        let raw = format!("{} {}", name, roll);
-        let payload = encode(&raw);
-        let mut data = Vec::with_capacity(ANCHOR_PREFIX.len() + 6 + 3 + payload.len());
-        data.extend_from_slice(ANCHOR_PREFIX);
-        data.extend_from_slice(&[TC_NULL; 6]);
-        data.push(TC_STRING);
-        data.extend_from_slice(&(payload.len() as u16).to_be_bytes());
-        data.extend_from_slice(&payload);
-        let file = dir.join(format!("{}_{}.logic", name, roll));
-        fs::write(&file, &data).unwrap();
-        file
-    }
 
     #[test]
     fn run_patch_processes_single_file() {
         let dir = tempdir().unwrap();
-        make_logic_file(dir.path(), "Old", "BT24CS001");
+        logic_file(dir.path(), "Old", "BT24CS001");
         let out = tempdir().unwrap();
 
         let identity = StudentIdentity::new("New".into(), "BT24CS999".into());
@@ -603,7 +576,7 @@ mod tests {
     #[test]
     fn run_patch_skips_non_logic_files() {
         let dir = tempdir().unwrap();
-        make_logic_file(dir.path(), "Old", "BT24CS001");
+        logic_file(dir.path(), "Old", "BT24CS001");
         fs::write(dir.path().join("readme.txt"), b"ignore").unwrap();
         let out = tempdir().unwrap();
 
@@ -630,8 +603,8 @@ mod tests {
     #[test]
     fn run_patch_with_files_source() {
         let dir = tempdir().unwrap();
-        let file1 = make_logic_file(dir.path(), "Old1", "BT24CS001");
-        let file2 = make_logic_file(dir.path(), "Old2", "BT24CS002");
+        let file1 = logic_file(dir.path(), "Old1", "BT24CS001");
+        let file2 = logic_file(dir.path(), "Old2", "BT24CS002");
         let out = tempdir().unwrap();
 
         let identity = StudentIdentity::new("New".into(), "BT24CS999".into());
@@ -652,7 +625,7 @@ mod tests {
     #[test]
     fn inspect_returns_identity() {
         let dir = tempdir().unwrap();
-        let file = make_logic_file(dir.path(), "Test", "BT24CS001");
+        let file = logic_file(dir.path(), "Test", "BT24CS001");
 
         let config = InspectConfig { file, json: false };
 
@@ -663,7 +636,7 @@ mod tests {
     #[test]
     fn verify_succeeds_on_match() {
         let dir = tempdir().unwrap();
-        let file = make_logic_file(dir.path(), "Test", "BT24CS001");
+        let file = logic_file(dir.path(), "Test", "BT24CS001");
 
         let config = VerifyConfig {
             file,
@@ -677,7 +650,7 @@ mod tests {
     #[test]
     fn verify_fails_on_mismatch() {
         let dir = tempdir().unwrap();
-        let file = make_logic_file(dir.path(), "Test", "BT24CS001");
+        let file = logic_file(dir.path(), "Test", "BT24CS001");
 
         let config = VerifyConfig {
             file,
@@ -733,7 +706,7 @@ mod tests {
     #[test]
     fn spawn_patch_job_emits_exactly_one_finished_with_real_counts() {
         let dir = tempdir().unwrap();
-        make_logic_file(dir.path(), "Old", "BT24CS001");
+        logic_file(dir.path(), "Old", "BT24CS001");
         let out = tempdir().unwrap();
 
         let seen_by_user_handler = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));

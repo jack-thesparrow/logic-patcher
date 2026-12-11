@@ -80,21 +80,11 @@ mod tests {
     use super::*;
     use crate::format::tags::{TC_NULL, TC_REFERENCE, TC_STRING};
     use crate::mutf8::encode;
-
-    fn make_logic(name: &str) -> Vec<u8> {
-        let payload = encode(name);
-        let mut data = Vec::with_capacity(PREFIX_LEN + 6 + 3 + payload.len());
-        data.extend_from_slice(ANCHOR_PREFIX);
-        data.extend_from_slice(&[TC_NULL; 6]);
-        data.push(TC_STRING);
-        data.extend_from_slice(&(payload.len() as u16).to_be_bytes());
-        data.extend_from_slice(&payload);
-        data
-    }
+    use crate::test_support::logic_bytes;
 
     #[test]
     fn strict_anchor_finds_tag_with_standard_padding() {
-        let data = make_logic("Test Name");
+        let data = logic_bytes("Test Name");
         let anchor = find_anchor_strict(&data).unwrap();
         assert_eq!(anchor, PREFIX_LEN + 6);
         assert_eq!(data[anchor], TC_STRING);
@@ -119,7 +109,7 @@ mod tests {
                 "padding {padding} must not parse"
             );
         }
-        let data = make_logic("Test");
+        let data = logic_bytes("Test");
         assert_eq!(
             crate::format::read_student_identity(&data).unwrap().raw,
             "Test"

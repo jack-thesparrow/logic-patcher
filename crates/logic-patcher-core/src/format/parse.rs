@@ -86,21 +86,11 @@ mod tests {
     use crate::format::anchor::ANCHOR_PREFIX;
     use crate::format::tags::{TC_NULL, TC_STRING};
     use crate::mutf8::encode;
-
-    fn make_logic_bytes(name_roll: &str) -> Vec<u8> {
-        let payload = encode(name_roll);
-        let mut data = Vec::with_capacity(ANCHOR_PREFIX.len() + 6 + 3 + payload.len());
-        data.extend_from_slice(ANCHOR_PREFIX);
-        data.extend_from_slice(&[TC_NULL; 6]);
-        data.push(TC_STRING);
-        data.extend_from_slice(&(payload.len() as u16).to_be_bytes());
-        data.extend_from_slice(&payload);
-        data
-    }
+    use crate::test_support::logic_bytes;
 
     #[test]
     fn reads_valid_student_string() {
-        let data = make_logic_bytes("Rahul Tudu BT24CS001");
+        let data = logic_bytes("Rahul Tudu BT24CS001");
         let result = read_student_identity(&data).unwrap();
         assert_eq!(result.raw, "Rahul Tudu BT24CS001");
         assert_eq!(result.tag_offset, ANCHOR_PREFIX.len() + 6);
@@ -149,7 +139,7 @@ mod tests {
     fn mutated_inputs_never_panic() {
         // Deterministic xorshift fuzz: random mutations of a valid file must
         // produce Ok or Err, never a panic or out-of-bounds slice.
-        let base = make_logic_bytes("Rahul Tudu BT24CS001");
+        let base = logic_bytes("Rahul Tudu BT24CS001");
         let mut state: u64 = 0x9E37_79B9_7F4A_7C15;
         let mut next = || {
             state ^= state << 13;
@@ -215,14 +205,14 @@ mod tests {
 
     #[test]
     fn handles_nul_in_name() {
-        let data = make_logic_bytes("A\0B");
+        let data = logic_bytes("A\0B");
         let result = read_student_identity(&data).unwrap();
         assert_eq!(result.raw, "A\0B");
     }
 
     #[test]
     fn handles_supplementary_chars() {
-        let data = make_logic_bytes("A\u{1F600}B");
+        let data = logic_bytes("A\u{1F600}B");
         let result = read_student_identity(&data).unwrap();
         assert_eq!(result.raw, "A\u{1F600}B");
     }
