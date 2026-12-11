@@ -6,6 +6,7 @@
 use crate::state::UpdateStatus;
 use anyhow::{Context, Result};
 use serde::Deserialize;
+use std::time::Duration;
 
 const RELEASES_API_URL: &str =
     "https://api.github.com/repos/jack-thesparrow/logic-patcher/releases/latest";
@@ -32,9 +33,19 @@ pub fn check_for_updates(current_version: &str) -> UpdateStatus {
     }
 }
 
+/// Upper bound on one update check, so a stalled network cannot leave the
+/// background thread (and the "checking" state) hanging forever.
+const CHECK_TIMEOUT: Duration = Duration::from_secs(10);
+
 fn fetch_latest_release(current_version: &str) -> Result<UpdateStatus> {
     let user_agent = format!("logic-patcher-gui/{current_version}");
-    let body = ureq::get(RELEASES_API_URL)
+    let agent = ureq::Agent::new_with_config(
+        ureq::Agent::config_builder()
+            .timeout_global(Some(CHECK_TIMEOUT))
+            .build(),
+    );
+    let body = agent
+        .get(RELEASES_API_URL)
         .header("User-Agent", &user_agent)
         .header("Accept", "application/vnd.github+json")
         .call()

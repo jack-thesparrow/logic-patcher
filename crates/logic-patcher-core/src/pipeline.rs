@@ -367,26 +367,30 @@ impl Pipeline {
         if !self.dry_run {
             // In-place mode: create backup before writing
             if self.in_place.enabled && src == dst {
-                let backup_path = match self.create_backup(src) {
-                    Ok(p) => p,
-                    Err(error) => {
-                        return FileOutcome::Failed {
-                            source: src.to_path_buf(),
-                            error: error.to_string(),
-                        };
-                    }
-                };
-                if let Err(error) = atomic_write(dst, &patched) {
-                    // Try to restore from backup on failure
-                    let _ = fs::rename(&backup_path, src);
+                if let Err(error) = self.create_backup(src) {
                     return FileOutcome::Failed {
                         source: src.to_path_buf(),
                         error: error.to_string(),
                     };
                 }
-                // Backup successful, remove it (or keep it based on preference)
-                // For safety, we keep the backup
+                // The original is untouched if this fails (atomic_write only
+                // replaces the destination after a complete temp write), and
+                // the backup is kept for safety, so no restore step is needed.
+                if let Err(error) = atomic_write(dst, &patched) {
+                    return FileOutcome::Failed {
+                        source: src.to_path_buf(),
+                        error: error.to_string(),
+                    };
+                }
             } else {
+                // Writing to the input path without in-place mode would
+                // overwrite the original with no backup. Refuse instead.
+                if src == dst {
+                    return FileOutcome::Failed {
+                        source: src.to_path_buf(),
+                        error: "output path is the input file; use --in-place to modify it".into(),
+                    };
+                }
                 if let Err(error) = atomic_write(dst, &patched) {
                     return FileOutcome::Failed {
                         source: src.to_path_buf(),
@@ -479,7 +483,6 @@ impl Pipeline {
             .as_secs();
 
         let stem = src.file_stem().and_then(|s| s.to_str()).unwrap_or("backup");
-        let backup_name = format!("{}.{}.bak", stem, timestamp);
 
         let backup_dir = self
             .in_place
@@ -487,14 +490,34 @@ impl Pipeline {
             .clone()
             .unwrap_or_else(|| src.parent().unwrap_or_else(|| Path::new(".")).to_path_buf());
 
-        let backup_path = backup_dir.join(backup_name);
-
         // Ensure backup directory exists
-        if let Some(parent) = backup_path.parent() {
-            fs::create_dir_all(parent)?;
-        }
+        fs::create_dir_all(&backup_dir)?;
 
-        // Copy file to backup location
+        // Claim a fresh name with create_new so that two inputs sharing a stem
+        // (in different folders) or running within the same second never
+        // overwrite each other's backups.
+        let mut attempt: u32 = 0;
+        let backup_path = loop {
+            let name = if attempt == 0 {
+                format!("{stem}.{timestamp}.bak")
+            } else {
+                format!("{stem}.{timestamp}-{attempt}.bak")
+            };
+            let candidate = backup_dir.join(name);
+            match fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&candidate)
+            {
+                Ok(_) => break candidate,
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                    attempt += 1;
+                }
+                Err(error) => return Err(error.into()),
+            }
+        };
+
+        // Copy the original over the reserved placeholder.
         fs::copy(src, &backup_path)?;
 
         Ok(backup_path)

@@ -27,7 +27,7 @@ holding the student identity. The relevant byte layout is:
 ```
 ... stream bytes ...
 73 71 00 7E 00 1F FF FF FF FF FF FF FF FF   <- 14-byte anchor prefix
-70 70 70 70 70 70                           <- TC_NULL padding (usually 6)
+70 70 70 70 70 70                           <- TC_NULL padding (exactly 6)
 74                                           <- TC_STRING tag
 LL LL                                        <- 2-byte big-endian payload length
 ** payload (modified UTF-8) **              <- the identity string
@@ -38,20 +38,21 @@ The anchor prefix is:
 
 | Bytes | Meaning |
 |---|---|
-| `73 71` | `TC_OBJECT`, `TC_REFERENCE` |
-| `00 7E` | `TC_CLASSDESC` marker area, `TC_ENUM` |
-| `00 1F` | field count (31) |
-| `FF ×8` | serialVersionUID = −1 |
+| `73` | `TC_OBJECT` |
+| `71` | `TC_REFERENCE`, followed by a 4-byte handle |
+| `00 7E 00 1F` | the reference handle |
+| `FF ×8` | trailing bytes of the marker as written by the simulator |
 
-Locating the identity is a two-step scan (`format::anchor`):
+The scanner treats the 14-byte prefix as an opaque byte pattern recorded
+from simulator output; only its exact bytes matter for matching.
 
-1. Find the 14-byte prefix with a `memchr` substring search.
-2. Skip `TC_NULL` (`0x70`) padding — the flexible scanner accepts 0–64
-   padding bytes; a strict scanner requires exactly 6, matching the
-   reference files — then require the next byte to be `TC_STRING`
-   (`0x74`). If it isn't, scanning resumes after the prefix. There is at
-   most one identity string per file, and a file without a valid anchor
-   is skipped, never guessed at.
+Locating the identity is a strict two-part scan (`format::anchor`): the
+20-byte strict anchor (14-byte prefix + exactly 6 `TC_NULL` padding
+bytes, matching simulator output) is found with a `memchr` substring
+search, and the byte immediately after it must be the `TC_STRING` tag
+(`0x74`) — checked explicitly, since the anchor pattern itself ends
+before the tag. A file without a valid anchor is skipped, never guessed
+at. There is at most one identity string per file.
 
 The identity payload is the string `"{name} {roll}"` — name and roll
 number joined by a single space (`StudentIdentity`'s `Display`).

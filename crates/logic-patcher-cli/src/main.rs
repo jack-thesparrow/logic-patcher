@@ -41,6 +41,7 @@ fn main() {
                 roll,
                 interactive,
                 dry_run,
+                force,
                 ..
             } => {
                 let name = if interactive && name.as_deref().is_none_or(str::is_empty) {
@@ -63,12 +64,13 @@ fn main() {
                     name,
                     roll,
                     dry_run,
+                    force,
                 };
                 let result = run_extract(extract_config);
                 std::process::exit(match result {
                     Ok(_) => ExitCode::Success.into(),
                     Err(e) => {
-                        eprintln!("error: {e}");
+                        eprintln!("error: {e:#}");
                         ExitCode::Error.into()
                     }
                 });

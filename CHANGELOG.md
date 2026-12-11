@@ -3,6 +3,26 @@
 All notable changes to logic-patcher are recorded here. Dates follow the
 release tag dates.
 
+## Unreleased
+
+### Changed
+
+- `extract` no longer deletes a non-empty output directory. It fails with a
+  clear error unless `--force` is passed (the CLI flag was previously ignored).
+- The GUI Extract tab patches only into a fresh or empty folder, so it no
+  longer rewrites existing `.logic` files that happen to be nearby.
+- `inspect` and `verify` in the core library return data and no longer print.
+- In-place backups get unique names, so same-named files in different
+  folders, or runs within the same second, no longer overwrite each other.
+
+### Fixed
+
+- The strict anchor scanner checks that the tag byte is `TC_STRING`.
+- Writing to the input path without `--in-place` is refused instead of
+  overwriting the original without a backup.
+- Identity validation also runs on the background job APIs.
+- The update check has a 10-second timeout.
+
 ## 2.0.1 - 2026-12-11
 
 ### Added

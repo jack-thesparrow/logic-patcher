@@ -4,6 +4,7 @@
 //! the decoded student identity string along with the byte offsets needed for patching.
 
 use crate::format::anchor::{check_payload_bounds, find_anchor_strict, payload_len};
+use crate::format::tags::TC_STRING;
 use crate::mutf8::{DecodeError, decode};
 
 /// Result of reading the student identity field from a `.logic` file.
@@ -30,7 +31,8 @@ pub struct ParsedStudentIdentity {
 pub fn read_student_identity(data: &[u8]) -> Result<ParsedStudentIdentity, ParseError> {
     let tag_off = find_anchor_strict(data).ok_or(ParseError::AnchorNotFound)?;
 
-    if tag_off + 3 > data.len() {
+    // The strict anchor ends right before the tag byte; it must be TC_STRING.
+    if data.get(tag_off) != Some(&TC_STRING) || tag_off + 3 > data.len() {
         return Err(ParseError::MissingOrInvalidTag);
     }
 
@@ -124,6 +126,48 @@ mod tests {
             read_student_identity(&data),
             Err(ParseError::MissingOrInvalidTag)
         ));
+    }
+
+    #[test]
+    fn rejects_wrong_tag_even_when_buffer_is_long() {
+        // Regression: the strict anchor must not accept a non-TC_STRING tag
+        // just because enough bytes follow it.
+        let payload = encode("Evil Name 123");
+        let mut data = Vec::new();
+        data.extend_from_slice(ANCHOR_PREFIX);
+        data.extend_from_slice(&[TC_NULL; 6]);
+        data.push(0x75); // not TC_STRING
+        data.extend_from_slice(&(payload.len() as u16).to_be_bytes());
+        data.extend_from_slice(&payload);
+        assert!(matches!(
+            read_student_identity(&data),
+            Err(ParseError::MissingOrInvalidTag)
+        ));
+    }
+
+    #[test]
+    fn mutated_inputs_never_panic() {
+        // Deterministic xorshift fuzz: random mutations of a valid file must
+        // produce Ok or Err, never a panic or out-of-bounds slice.
+        let base = make_logic_bytes("Rahul Tudu BT24CS001");
+        let mut state: u64 = 0x9E37_79B9_7F4A_7C15;
+        let mut next = || {
+            state ^= state << 13;
+            state ^= state >> 7;
+            state ^= state << 17;
+            state
+        };
+        for _ in 0..5_000 {
+            let mut data = base.clone();
+            let edits = (next() % 4) as usize + 1;
+            for _ in 0..edits {
+                let idx = (next() as usize) % data.len();
+                data[idx] = next() as u8;
+            }
+            let cut = (next() as usize) % (data.len() + 1);
+            data.truncate(cut);
+            let _ = read_student_identity(&data);
+        }
     }
 
     #[test]

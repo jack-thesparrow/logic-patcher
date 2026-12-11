@@ -49,7 +49,8 @@ originals are not modified.
 - `inspect` and `verify` subcommands for reading identities back out of a
   file, with `--json` for machine-readable output.
 - `extract` writes the bundled template `.logic` files to a directory,
-  already patched with your identity.
+  already patched with your identity. It refuses to use a directory that
+  already has contents unless you pass `--force`, which replaces them.
 - `--dry-run` to preview, `--in-place` (with `.bak` backups) to modify
   files where they stand, and `--preserve-structure` to mirror the input
   folder tree in the output.

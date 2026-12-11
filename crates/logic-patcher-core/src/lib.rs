@@ -61,8 +61,8 @@ pub use format::{
     ANCHOR_PREFIX, MIN_POST_ANCHOR, PREFIX_LEN, ParseError, ParsedStudentIdentity, PatchError,
     STRICT_ANCHOR, STRICT_ANCHOR_LEN, TC_ARRAY, TC_CLASS, TC_CLASSDESC, TC_ENDBLOCKDATA, TC_ENUM,
     TC_LONGSTRING, TC_NULL, TC_OBJECT, TC_PROXYCLASSDESC, TC_REFERENCE, TC_STRING,
-    check_payload_bounds, find_anchor, find_anchor_strict, find_prefix, patch, payload_len,
-    read_student_identity, validate_tc_string,
+    check_payload_bounds, find_anchor_strict, patch, payload_len, read_student_identity,
+    validate_tc_string,
 };
 pub use fsio::{atomic_write, ensure_dir, read_binary};
 pub use identity::{IdentityError, StudentIdentity, extract_identity};
