@@ -133,6 +133,11 @@ logic-patcher extract --interactive
 Run `logic-patcher --help` for all flags. Notable ones: `--dry-run`,
 `--in-place`, `--json`, `--quiet`, and `--color <auto|always|never>`.
 
+`--post-hook <CMD>` runs a shell command (`sh -c` on Unix, `cmd /C` on
+Windows) after patching, with the JSON summary on its stdin. It executes
+with your privileges and your shell environment, so only configure it in
+config files you trust.
+
 ### GUI
 
 ```bash
