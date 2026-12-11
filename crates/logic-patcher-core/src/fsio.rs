@@ -57,9 +57,7 @@ pub fn atomic_write(path: &Path, data: &[u8]) -> Result<()> {
     // We need to handle the case where the destination already exists.
     #[cfg(windows)]
     {
-        use std::ffi::OsStr;
         use std::os::windows::ffi::OsStrExt;
-        use std::ptr;
 
         let dst_path = path
             .as_os_str()
