@@ -1,18 +1,28 @@
 //! Collision-free destination path generation.
 //!
-//! When writing patched files to an output directory, filenames may collide.
-//! This module provides deterministic collision resolution by appending
-//! `_1`, `_2`, etc. to the stem.
+//! When writing patched files to an output directory, filenames may collide
+//! *within a single run* (two inputs with the same file name). This module
+//! provides deterministic resolution for those by appending `_1`, `_2`, etc.
+//! to the stem.
+//!
+//! Files that already exist in the output directory from a previous run are
+//! deliberately **not** treated as collisions: the output directory is
+//! derived space, and re-running a patch overwrites its previous outputs
+//! instead of accumulating `Name_1.logic`, `Name_2.logic`, … copies.
+//! (The pipeline separately refuses destinations that equal an input
+//! path outside in-place mode, so inputs are never clobbered this way.)
 
 use crate::error::{Error, Result};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
-/// Generate unique destination paths for a list of source files.
+/// Generate destination paths for a list of source files.
 ///
 /// For each source file, the destination is `out_dir / filename`.
-/// If a filename would collide with a previous destination, `_1`, `_2`, etc.
-/// are appended to the stem until a unique name is found.
+/// If a filename would collide with a destination already assigned in
+/// this batch, `_1`, `_2`, etc. are appended to the stem until a unique
+/// name is found. Files left in `out_dir` by previous runs do not force
+/// suffixes; they are overwritten (see module docs).
 ///
 /// # Arguments
 /// * `sources` - Source file paths
@@ -30,7 +40,7 @@ pub fn unique_destinations(sources: &[PathBuf], out_dir: &Path) -> Result<Vec<(P
             .ok_or_else(|| Error::Naming(format!("invalid source path: {}", src.display())))?;
         let dst = out_dir.join(fname);
 
-        if !dst.exists() && used.insert(dst.clone()) {
+        if used.insert(dst.clone()) {
             result.push((src.clone(), dst));
             continue;
         }
@@ -46,7 +56,7 @@ pub fn unique_destinations(sources: &[PathBuf], out_dir: &Path) -> Result<Vec<(P
         let mut i = 1;
         loop {
             let candidate = out_dir.join(format!("{}_{}{}", stem, i, ext));
-            if !candidate.exists() && used.insert(candidate.clone()) {
+            if used.insert(candidate.clone()) {
                 result.push((src.clone(), candidate));
                 break;
             }
@@ -95,12 +105,15 @@ mod tests {
     }
 
     #[test]
-    fn unique_destinations_do_not_overwrite_existing_files() {
+    fn unique_destinations_overwrites_existing_outputs() {
+        // Previous runs' outputs are derived space: re-running a patch
+        // overwrites them instead of accumulating _1 copies. Only
+        // within-batch collisions get suffixes.
         let dir = tempfile::tempdir().unwrap();
         let sources = vec![PathBuf::from("/a/file.logic")];
         std::fs::write(dir.path().join("file.logic"), b"existing").unwrap();
 
         let mapped = unique_destinations(&sources, dir.path()).unwrap();
-        assert_eq!(mapped[0].1, dir.path().join("file_1.logic"));
+        assert_eq!(mapped[0].1, dir.path().join("file.logic"));
     }
 }

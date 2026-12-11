@@ -139,13 +139,17 @@ Nothing else in the stream is interpreted or rewritten.
 - **Destinations.** Default output mirrors each file into
   `replaced_output/` beside its source (or an `--output` directory);
   `--preserve-structure` mirrors the input tree under the output root.
-  `naming::unique_destinations` guarantees no two inputs map to the
-  same output path — collisions get numbered suffixes instead of
-  clobbering each other.
+  `naming::unique_destinations` guarantees no two inputs in one run map
+  to the same output path — within-batch collisions get numbered
+  suffixes. Outputs left by previous runs are overwritten, not
+  suffixed: the output directory is derived space, so re-running a
+  patch converges on the same paths instead of accumulating
+  `Name_1.logic` copies.
 - **In-place mode** writes back to the source path and first copies the
-  original to a timestamped `.bak` (in `--backup-dir` if given); if the
-  write then fails, the original is restored from that backup. In-place
-  without `--yes` requires confirmation at the CLI layer.
+  original to a timestamped `.bak` (in `--backup-dir` if given), kept
+  even on success. A failed write leaves the original untouched (the
+  write is atomic; see below). In-place without `--yes` requires
+  confirmation at the CLI layer.
 
 ## Atomic writes
 
@@ -193,9 +197,9 @@ regardless of intent:
    and left alone.
 5. **Dry-run performs zero writes.** Skipped-with-`DryRun` is an outcome,
    not a special code path that might forget a write.
-6. **Outputs never clobber inputs or each other** except in explicit
-   in-place mode (which backs up first); destination collisions are
-   disambiguated by `unique_destinations`.
+6. **Outputs never clobber inputs** except in explicit in-place mode
+   (which backs up first), and never clobber each other within a run;
+   outputs from previous runs are overwritten (derived space).
 7. **Symlinks are not followed by default**, and output directories are
    pruned from folder scans.
 8. **Cancellation is cooperative and between files** — a file being
