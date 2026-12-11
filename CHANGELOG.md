@@ -14,6 +14,12 @@ release tag dates.
 - `inspect` and `verify` in the core library return data and no longer print.
 - In-place backups get unique names, so same-named files in different
   folders, or runs within the same second, no longer overwrite each other.
+- Pirate Mode's chiptune (GUI only) no longer spawns PATH-resolved player
+  binaries as a fallback; audio plays only through the native ALSA/WinMM
+  APIs loaded at runtime. All audio FFI now sits behind the default-on
+  `pirate-audio` Cargo feature — build the GUI with `--no-default-features`
+  for a binary with no unsafe audio code and no `libloading` dependency
+  (the pixel art and pirate status text still ship).
 
 ### Fixed
 
