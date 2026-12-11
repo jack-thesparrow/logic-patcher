@@ -8,9 +8,8 @@ repository.workspace = true
 homepage.workspace = true
 description = "Cross-platform GPU-accelerated GUI for logic-patcher"
 
-[lints.rust]
-# OS audio FFI in pirate.rs (ALSA/WinMM via dlopen); SAFETY notes inline.
-unsafe_code = "allow"
+[lints]
+workspace = true
 
 [dependencies]
 logic-patcher-core = { path = "../logic-patcher-core" }

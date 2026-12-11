@@ -20,7 +20,9 @@ repository = "https://github.com/jack-thesparrow/logic-patcher"
 homepage = "https://github.com/jack-thesparrow/logic-patcher"
 
 [workspace.lints.rust]
-unsafe_code = "forbid"
+# `deny` (not `forbid`) so a single module can locally allow it with a
+# justification: core's one MoveFileExW block, pirate.rs's audio FFI.
+unsafe_code = "deny"
 # NOTE: crates that legitimately need unsafe (core's one documented block,
 # the GUI's OS FFI) declare their own [lints.rust] instead of opting in.
 

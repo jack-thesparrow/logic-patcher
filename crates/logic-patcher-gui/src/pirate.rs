@@ -5,6 +5,11 @@
 //! and audio only ever starts from an explicit unlock action there or
 //! via the hidden shortcut.
 
+// The only unsafe code in the GUI crate: dlopen'd OS audio FFI (ALSA on
+// Linux, WinMM on Windows) with SAFETY notes at each block. Scoped to
+// this module; the rest of the crate inherits the workspace `forbid`.
+#![allow(unsafe_code)]
+
 use gpui::{Div, ParentElement, Rgba, Styled, div, px, rgb};
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
