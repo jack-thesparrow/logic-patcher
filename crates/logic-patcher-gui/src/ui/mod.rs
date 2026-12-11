@@ -29,8 +29,10 @@ pub(crate) use std::time::Duration;
 pub(crate) use unicode_segmentation::UnicodeSegmentation;
 
 mod about;
+mod extract_tab;
 mod footer;
 mod identity;
+mod inspect_tab;
 mod log;
 mod tabs;
 mod titlebar;
