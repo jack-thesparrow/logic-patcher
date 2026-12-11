@@ -743,4 +743,29 @@ mod tests {
         // The caller's handler must be composed, not replaced.
         assert!(seen_by_user_handler.load(std::sync::atomic::Ordering::Relaxed) > 0);
     }
+
+    #[test]
+    fn extract_with_force_replaces_non_empty_output() {
+        let dir = tempdir().unwrap();
+        let out = dir.path().join("assets");
+        fs::create_dir_all(&out).unwrap();
+        let precious = out.join("my_work.txt");
+        fs::write(&precious, b"do not delete").unwrap();
+
+        let config = ExtractConfig {
+            output_dir: out.clone(),
+            identity: StudentIdentity::new("Test".into(), "BT24CS001".into()),
+            options: PatchOptions {
+                force: true,
+                ..Default::default()
+            },
+            cancel: CancelToken::default(),
+            on_event: None,
+        };
+
+        let result = run_extract(config).unwrap();
+        assert!(result.extracted > 0);
+        assert!(!precious.exists(), "force must replace prior contents");
+        assert!(out.join("exp 1").is_dir());
+    }
 }

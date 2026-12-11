@@ -570,7 +570,7 @@ impl Pipeline {
 mod tests {
     use super::*;
     use crate::identity::StudentIdentity;
-    use crate::source::Source;
+    use crate::source::{FolderConfig, Source};
     use crate::test_support::logic_file;
     use std::fs;
     use tempfile::tempdir;
@@ -752,5 +752,82 @@ mod tests {
             std::fs::read(&dst).unwrap(),
             b"not a real logic file".to_vec()
         );
+    }
+
+    #[test]
+    fn backups_for_same_named_files_do_not_clobber_each_other() {
+        let input = tempdir().unwrap();
+        let backups = tempdir().unwrap();
+        // Two inputs with identical file names in different folders: their
+        // backup names share stem+timestamp second, forcing the collision
+        // path that must claim distinct names.
+        let a_dir = input.path().join("a");
+        let b_dir = input.path().join("b");
+        fs::create_dir_all(&a_dir).unwrap();
+        fs::create_dir_all(&b_dir).unwrap();
+        let a = logic_file(&a_dir, "Report", "R1");
+        let b = logic_file(&b_dir, "Report", "R1");
+        let a_bytes = fs::read(&a).unwrap();
+        let b_bytes = fs::read(&b).unwrap();
+
+        let pipeline = Pipeline::new(
+            Source::folder_with_config(
+                input.path(),
+                FolderConfig {
+                    recursive: true,
+                    follow_symlinks: false,
+                },
+            ),
+            input.path().to_path_buf(),
+            StudentIdentity::new("New".into(), "BT24CS999".into()),
+        )
+        .with_in_place(true, Some(backups.path().to_path_buf()), true);
+        let outcomes = pipeline.run_with_outcomes().unwrap();
+        assert_eq!(outcomes.len(), 2);
+        assert!(
+            outcomes
+                .iter()
+                .all(|o| matches!(o, FileOutcome::Patched { .. }))
+        );
+
+        let mut backup_contents: Vec<Vec<u8>> = backups
+            .path()
+            .read_dir()
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .map(|e| fs::read(e.path()).unwrap())
+            .collect();
+        backup_contents.sort();
+        let mut expected = vec![a_bytes, b_bytes];
+        expected.sort();
+        assert_eq!(backup_contents, expected);
+    }
+
+    #[test]
+    fn output_equal_to_input_without_in_place_is_refused() {
+        let dir = tempdir().unwrap();
+        let src = logic_file(dir.path(), "Old", "BT24CS001");
+        let original = fs::read(&src).unwrap();
+
+        // Output directory is the input directory itself and the file maps
+        // onto itself: without in-place mode this must fail, not overwrite.
+        let pipeline = Pipeline::new(
+            Source::folder(dir.path()),
+            dir.path().to_path_buf(),
+            StudentIdentity::new("New".into(), "BT24CS999".into()),
+        );
+        let outcomes = pipeline.run_with_outcomes().unwrap();
+
+        assert_eq!(outcomes.len(), 1);
+        match &outcomes[0] {
+            FileOutcome::Failed { error, .. } => {
+                assert!(
+                    error.contains("--in-place"),
+                    "unexpected failure message: {error}"
+                );
+            }
+            other => panic!("expected Failed outcome, got {other:?}"),
+        }
+        assert_eq!(fs::read(&src).unwrap(), original);
     }
 }
