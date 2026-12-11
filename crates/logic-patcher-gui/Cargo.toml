@@ -11,11 +11,18 @@ description = "Cross-platform GPU-accelerated GUI for logic-patcher"
 [lints]
 workspace = true
 
+[features]
+default = ["pirate-audio"]
+# Pirate Mode chiptune audio: runtime dlopen of OS audio APIs (ALSA on
+# Linux, WinMM on Windows), so the theme needs no system packages or player
+# binaries at runtime. Build with --no-default-features for a GUI with no
+# audio FFI and no libloading dependency; the pixel art and pirate status
+# text still ship either way.
+pirate-audio = ["dep:libloading"]
+
 [dependencies]
 logic-patcher-core = { path = "../logic-patcher-core" }
-# Runtime dlopen for OS audio APIs (ALSA on Linux, WinMM on Windows) so the
-# pirate chiptune needs no system packages or player binaries at runtime.
-libloading = "0.8"
+libloading = { version = "0.8", optional = true }
 anyhow = "1"
 gpui = { package = "gpui-ce", version = "0.3" }
 gpui_platform = { package = "gpui_ce_platform", version = "0.3" }

@@ -7,10 +7,14 @@
 
 // The only unsafe code in the GUI crate: dlopen'd OS audio FFI (ALSA on
 // Linux, WinMM on Windows) with SAFETY notes at each block. Scoped to
-// this module; the rest of the crate inherits the workspace `forbid`.
+// this module and to the default-on `pirate-audio` feature; the rest of
+// the crate inherits the workspace `deny`. With the feature off this
+// module is pure safe rendering code and the audio entry points are
+// no-ops.
 #![allow(unsafe_code)]
 
 use gpui::{Div, ParentElement, Rgba, Styled, div, px, rgb};
+#[cfg(feature = "pirate-audio")]
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -215,40 +219,50 @@ pub const PARROT_B: &[&str] = &[
 ];
 
 // ---------------------------------------------------------------------------
-// Chiptune playback. Original synthesized loop + intro flourish, generated
-// offline (see scripts/gen_pirate_theme.py). Plug-and-play: PCM is streamed
-// by a writer thread straight into the OS audio API loaded at runtime via
-// dlopen (ALSA on Linux, WinMM waveOut on Windows) — no system packages, no
-// dev headers, no external player binaries required. If neither native API
-// is available it falls back to piping raw PCM into an installed player
-// (paplay / pw-play / aplay / ffplay). Volume is applied in software so it
-// tracks slider drags smoothly. Playback is a singleton; stopping signals
-// the writer thread, which tears its device down on the way out.
+// Chiptune playback (feature `pirate-audio`, on by default). Original
+// synthesized loop + intro flourish, generated offline (see
+// scripts/gen_pirate_theme.py). PCM is streamed by a writer thread
+// straight into the OS audio API loaded at runtime via dlopen (ALSA on
+// Linux, WinMM waveOut on Windows) — no system packages, no dev headers,
+// and no external player binaries: nothing is ever spawned. On platforms
+// with neither native API the theme is silent. Volume is applied in
+// software so it tracks slider drags smoothly. Playback is a singleton;
+// stopping signals the writer thread, which tears its device down on the
+// way out.
 // ---------------------------------------------------------------------------
 
+#[cfg(feature = "pirate-audio")]
 const INTRO_BYTES: &[u8] = include_bytes!("../assets/pirate-intro.wav");
+#[cfg(feature = "pirate-audio")]
 const THEME_BYTES: &[u8] = include_bytes!("../assets/pirate-theme.wav");
 
-use std::ffi::{CString, c_char, c_int, c_uint, c_void};
-use std::io::Write as _;
-use std::process::{Child, Command, Stdio};
+#[cfg(all(feature = "pirate-audio", any(target_os = "linux", windows)))]
+use std::ffi::c_void;
+#[cfg(all(feature = "pirate-audio", target_os = "linux"))]
+use std::ffi::{CString, c_char, c_int, c_uint};
+#[cfg(feature = "pirate-audio")]
 use std::sync::Arc;
 
+#[cfg(feature = "pirate-audio")]
 static VOLUME_X255: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(204);
 
+#[cfg(feature = "pirate-audio")]
 struct Player {
     stop: Arc<AtomicBool>,
     writer: Option<std::thread::JoinHandle<()>>,
 }
 
+#[cfg(feature = "pirate-audio")]
 static PLAYER: Mutex<Option<Player>> = Mutex::new(None);
 
+#[cfg(feature = "pirate-audio")]
 fn lock_player() -> std::sync::MutexGuard<'static, Option<Player>> {
     PLAYER.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 /// Extract (sample_rate, PCM data) from our canonical 44-byte-header WAVs by
 /// walking chunks to the `data` chunk.
+#[cfg(feature = "pirate-audio")]
 fn wav_pcm(bytes: &[u8]) -> (u32, &[u8]) {
     let mut rate = 22050u32;
     let mut pos = 12usize;
@@ -278,80 +292,16 @@ fn wav_pcm(bytes: &[u8]) -> (u32, &[u8]) {
     (rate, &[])
 }
 
-fn exe_on_path(name: &str) -> bool {
-    let Some(path) = std::env::var_os("PATH") else {
-        return false;
-    };
-    std::env::split_paths(&path).any(|dir| {
-        let p = dir.join(name);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt as _;
-            p.metadata()
-                .map(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
-                .unwrap_or(false)
-        }
-        #[cfg(not(unix))]
-        {
-            p.is_file()
-        }
-    })
-}
-
-/// (program, template args with `{rate}` placeholder) for raw S16LE mono
-/// PCM on stdin, in preference order.
-fn find_player(rate: u32) -> Option<(String, Vec<String>)> {
-    let r = rate.to_string();
-    let candidates: [(&str, Vec<&str>); 4] = [
-        (
-            "paplay",
-            vec!["--raw", "--channels=1", "--rate={rate}", "--format=s16le"],
-        ),
-        (
-            "pw-play",
-            vec!["--rate={rate}", "--channels=1", "--format=s16", "-"],
-        ),
-        (
-            "aplay",
-            vec!["-q", "-r", "{rate}", "-f", "S16_LE", "-c", "1", "-"],
-        ),
-        (
-            "ffplay",
-            vec![
-                "-nodisp",
-                "-autoexit",
-                "-loglevel",
-                "quiet",
-                "-f",
-                "s16le",
-                "-ar",
-                "{rate}",
-                "-ac",
-                "1",
-                "-i",
-                "-",
-            ],
-        ),
-    ];
-    for (prog, args) in candidates {
-        if exe_on_path(prog) {
-            return Some((
-                prog.to_string(),
-                args.iter().map(|a| a.replace("{rate}", &r)).collect(),
-            ));
-        }
-    }
-    None
-}
-
 /// A realtime-paced PCM sink. Implementations are created and used inside
 /// the writer thread only. `write_pcm` blocks until `samples` are accepted
 /// by the device (or the device errors / `stop` is raised).
+#[cfg(feature = "pirate-audio")]
 trait PcmDevice {
     fn write_pcm(&mut self, samples: &[i16], stop: &AtomicBool) -> bool;
 }
 
 /// Stream WAV PCM bytes to a device, software-scaling by the live volume.
+#[cfg(feature = "pirate-audio")]
 fn stream_scaled(dev: &mut dyn PcmDevice, pcm: &[u8], stop: &AtomicBool) -> bool {
     for chunk in pcm.chunks(8192) {
         if stop.load(Ordering::Relaxed) {
@@ -374,6 +324,7 @@ fn stream_scaled(dev: &mut dyn PcmDevice, pcm: &[u8], stop: &AtomicBool) -> bool
     true
 }
 
+#[cfg(all(feature = "pirate-audio", windows))]
 fn scaled_bytes(samples: &[i16]) -> Vec<u8> {
     let mut out = Vec::with_capacity(samples.len() * 2);
     for s in samples {
@@ -384,7 +335,7 @@ fn scaled_bytes(samples: &[i16]) -> Vec<u8> {
 
 // --- ALSA (Linux): dlopen libasound.so.2, no headers or -dev package needed.
 
-#[cfg(target_os = "linux")]
+#[cfg(all(feature = "pirate-audio", target_os = "linux"))]
 struct AlsaDevice {
     lib: libloading::Library,
     pcm: *mut c_void,
@@ -394,7 +345,7 @@ struct AlsaDevice {
     close_fn: unsafe extern "C" fn(*mut c_void) -> c_int,
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(all(feature = "pirate-audio", target_os = "linux"))]
 impl AlsaDevice {
     fn open(rate: u32) -> Option<Self> {
         type Pcm = *mut c_void;
@@ -463,7 +414,7 @@ impl AlsaDevice {
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(all(feature = "pirate-audio", target_os = "linux"))]
 impl PcmDevice for AlsaDevice {
     fn write_pcm(&mut self, samples: &[i16], stop: &AtomicBool) -> bool {
         let mut done = 0usize;
@@ -490,7 +441,7 @@ impl PcmDevice for AlsaDevice {
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(all(feature = "pirate-audio", target_os = "linux"))]
 impl Drop for AlsaDevice {
     fn drop(&mut self) {
         unsafe {
@@ -503,7 +454,7 @@ impl Drop for AlsaDevice {
 
 // --- WinMM waveOut (Windows): dlopen winmm.dll, still shipped since Win95.
 
-#[cfg(windows)]
+#[cfg(all(feature = "pirate-audio", windows))]
 #[repr(C)]
 struct WaveFormatEx {
     w_format_tag: u16,
@@ -515,7 +466,7 @@ struct WaveFormatEx {
     cb_size: u16,
 }
 
-#[cfg(windows)]
+#[cfg(all(feature = "pirate-audio", windows))]
 #[repr(C)]
 struct WaveHdr {
     lp_data: *mut u8,
@@ -528,7 +479,7 @@ struct WaveHdr {
     reserved: usize,
 }
 
-#[cfg(windows)]
+#[cfg(all(feature = "pirate-audio", windows))]
 struct WaveOutBuffer {
     header: WaveHdr,
     data: Vec<u8>,
@@ -536,7 +487,7 @@ struct WaveOutBuffer {
     in_use: bool,
 }
 
-#[cfg(windows)]
+#[cfg(all(feature = "pirate-audio", windows))]
 struct WaveOutDevice {
     lib: libloading::Library,
     hout: *mut c_void,
@@ -549,12 +500,12 @@ struct WaveOutDevice {
     close_fn: unsafe extern "C" fn(*mut c_void) -> u32,
 }
 
-#[cfg(windows)]
+#[cfg(all(feature = "pirate-audio", windows))]
 const WHDR_DONE: u32 = 0x0000_0001;
-#[cfg(windows)]
+#[cfg(all(feature = "pirate-audio", windows))]
 const WAVE_FORMAT_PCM: u16 = 0x0001;
 
-#[cfg(windows)]
+#[cfg(all(feature = "pirate-audio", windows))]
 impl WaveOutDevice {
     fn open(rate: u32) -> Option<Self> {
         let lib = unsafe { libloading::Library::new("winmm.dll") }.ok()?;
@@ -633,7 +584,7 @@ impl WaveOutDevice {
     }
 }
 
-#[cfg(windows)]
+#[cfg(all(feature = "pirate-audio", windows))]
 impl PcmDevice for WaveOutDevice {
     fn write_pcm(&mut self, samples: &[i16], stop: &AtomicBool) -> bool {
         let bytes = scaled_bytes(samples);
@@ -700,7 +651,7 @@ impl PcmDevice for WaveOutDevice {
     }
 }
 
-#[cfg(windows)]
+#[cfg(all(feature = "pirate-audio", windows))]
 impl Drop for WaveOutDevice {
     fn drop(&mut self) {
         unsafe {
@@ -720,43 +671,11 @@ impl Drop for WaveOutDevice {
     }
 }
 
-// --- Fallback: pipe raw PCM into an installed player binary, if any.
-
-struct SubprocessDevice {
-    child: Child,
-    stdin: std::process::ChildStdin,
-}
-
-impl SubprocessDevice {
-    fn open(rate: u32) -> Option<Self> {
-        let (prog, args) = find_player(rate)?;
-        let mut child = Command::new(&prog)
-            .args(&args)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .ok()?;
-        let stdin = child.stdin.take()?;
-        Some(Self { child, stdin })
-    }
-}
-
-impl PcmDevice for SubprocessDevice {
-    fn write_pcm(&mut self, samples: &[i16], _stop: &AtomicBool) -> bool {
-        self.stdin.write_all(&scaled_bytes(samples)).is_ok()
-    }
-}
-
-impl Drop for SubprocessDevice {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
-}
-
-/// Native OS audio first (plug-and-play on stock Windows/Linux), installed
-/// player binaries as a last resort. Called inside the writer thread.
+/// The native OS audio device (ALSA on Linux, WinMM on Windows), loaded
+/// at runtime via dlopen. No external player binaries are ever spawned,
+/// and platforms with neither API get silence. Called inside the writer
+/// thread.
+#[cfg(feature = "pirate-audio")]
 fn open_device(rate: u32) -> Option<Box<dyn PcmDevice>> {
     #[cfg(target_os = "linux")]
     if let Some(dev) = AlsaDevice::open(rate) {
@@ -766,12 +685,16 @@ fn open_device(rate: u32) -> Option<Box<dyn PcmDevice>> {
     if let Some(dev) = WaveOutDevice::open(rate) {
         return Some(Box::new(dev));
     }
-    SubprocessDevice::open(rate).map(|dev| Box::new(dev) as Box<dyn PcmDevice>)
+    #[cfg(not(any(target_os = "linux", windows)))]
+    let _ = rate;
+    None
 }
 
 /// Start the intro flourish into the looping theme at `volume` (0..=1).
 /// No-op while already playing (or while the writer is still running);
-/// silent no-op when no audio path is available at all.
+/// silent no-op when no audio path is available at all, and a plain
+/// no-op when the `pirate-audio` feature is disabled.
+#[cfg(feature = "pirate-audio")]
 pub fn play_theme(volume: f32) {
     let mut guard = lock_player();
     if let Some(player) = guard.as_mut() {
@@ -815,11 +738,13 @@ pub fn play_theme(volume: f32) {
     *guard = Some(Player { stop, writer });
 }
 
+#[cfg(feature = "pirate-audio")]
 pub fn set_volume(volume: f32) {
     VOLUME_X255.store((volume.clamp(0.0, 1.0) * 255.0) as u32, Ordering::Relaxed);
 }
 
 /// Stop playback and join the writer thread (device teardown happens there).
+#[cfg(feature = "pirate-audio")]
 pub fn stop_theme() {
     let mut guard = lock_player();
     if let Some(mut player) = guard.take() {
@@ -829,6 +754,17 @@ pub fn stop_theme() {
         }
     }
 }
+
+/// Audio entry points with the `pirate-audio` feature disabled: Pirate
+/// Mode still renders its pixel art and status text, just silently.
+#[cfg(not(feature = "pirate-audio"))]
+pub fn play_theme(_volume: f32) {}
+
+#[cfg(not(feature = "pirate-audio"))]
+pub fn set_volume(_volume: f32) {}
+
+#[cfg(not(feature = "pirate-audio"))]
+pub fn stop_theme() {}
 
 #[cfg(test)]
 mod tests {
@@ -870,8 +806,9 @@ mod tests {
 
     #[test]
     fn audio_controls_do_not_panic() {
-        // Exercises the spawn/write/kill lifecycle when a player exists;
-        // a silent no-op when none does. Must never panic or hang.
+        // Exercises the writer-thread lifecycle when a native audio
+        // device is available; a silent no-op otherwise (including with
+        // the pirate-audio feature disabled). Must never panic or hang.
         play_theme(0.5);
         set_volume(0.3);
         std::thread::sleep(std::time::Duration::from_millis(150));
