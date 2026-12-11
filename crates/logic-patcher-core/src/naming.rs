@@ -16,6 +16,15 @@ use crate::error::{Error, Result};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
+/// Errors from destination naming.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum NamingError {
+    /// Source path has no file-name component to derive a destination from.
+    #[error("invalid source path: {}", .0.display())]
+    InvalidPath(PathBuf),
+}
+
 /// Generate destination paths for a list of source files.
 ///
 /// For each source file, the destination is `out_dir / filename`.
@@ -37,7 +46,7 @@ pub fn unique_destinations(sources: &[PathBuf], out_dir: &Path) -> Result<Vec<(P
     for src in sources {
         let fname = src
             .file_name()
-            .ok_or_else(|| Error::Naming(format!("invalid source path: {}", src.display())))?;
+            .ok_or_else(|| Error::Naming(NamingError::InvalidPath(src.clone())))?;
         let dst = out_dir.join(fname);
 
         if used.insert(dst.clone()) {

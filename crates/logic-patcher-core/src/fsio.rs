@@ -3,8 +3,26 @@
 use crate::error::{Error, Result};
 use std::fs;
 use std::io::Write;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use tempfile::NamedTempFile;
+
+/// Errors from the fsio layer that are not plain `io::Error`s.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum FsioError {
+    /// Atomic replacement of the destination failed.
+    #[error("atomic replace failed: {0}")]
+    AtomicReplace(std::io::Error),
+
+    /// Input file exceeds the maximum supported size.
+    #[error("file too large: {size} bytes (limit {limit} bytes): {path}", limit = MAX_INPUT_BYTES, path = path.display())]
+    TooLarge {
+        /// Path of the oversized file.
+        path: PathBuf,
+        /// Actual size in bytes.
+        size: u64,
+    },
+}
 
 /// Ensure a directory exists, creating parents as needed.
 pub fn ensure_dir(path: &Path) -> Result<()> {
@@ -73,10 +91,7 @@ pub fn atomic_write(path: &Path, data: &[u8]) -> Result<()> {
 
         if result == 0 {
             let error = std::io::Error::last_os_error();
-            return Err(crate::error::Error::Fsio(format!(
-                "atomic replace failed: {}",
-                error
-            )));
+            return Err(Error::Fsio(FsioError::AtomicReplace(error)));
         }
 
         // Temp file was moved, prevent tempfile from trying to clean it up
@@ -110,10 +125,10 @@ pub const MAX_INPUT_BYTES: u64 = 64 * 1024 * 1024;
 pub fn read_binary(path: &Path) -> Result<Vec<u8>> {
     let len = fs::metadata(path)?.len();
     if len > MAX_INPUT_BYTES {
-        return Err(Error::Fsio(format!(
-            "file too large: {len} bytes (limit {MAX_INPUT_BYTES} bytes): {}",
-            path.display()
-        )));
+        return Err(Error::Fsio(FsioError::TooLarge {
+            path: path.to_path_buf(),
+            size: len,
+        }));
     }
     Ok(fs::read(path)?)
 }

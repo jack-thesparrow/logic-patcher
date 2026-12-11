@@ -13,6 +13,24 @@ use crate::outcome::{FileOutcome, OutcomeSummary, SkipReason};
 use crate::source::Source;
 use std::fs;
 use std::path::{Path, PathBuf};
+
+/// Errors from the processing pipeline itself (as opposed to per-file
+/// outcomes, which are reported as `FileOutcome::Failed`).
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum PipelineError {
+    /// The worker thread pool could not be built.
+    #[error("thread pool build failed: {0}")]
+    ThreadPool(#[from] rayon::ThreadPoolBuildError),
+
+    /// A source file is not located under the configured source root.
+    #[error("source path not under root: {}", .0.display())]
+    SourceNotUnderRoot(PathBuf),
+
+    /// The user declined the in-place confirmation prompt.
+    #[error("in-place modification cancelled by user")]
+    CancelledByUser,
+}
 use std::sync::{
     Arc,
     atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -219,7 +237,7 @@ impl Pipeline {
             rayon::ThreadPoolBuilder::new()
                 .num_threads(workers)
                 .build()
-                .map_err(|error| Error::Pipeline(error.to_string()))?
+                .map_err(PipelineError::from)?
                 .install(|| {
                     mappings
                         .par_iter()
@@ -456,7 +474,7 @@ impl Pipeline {
         for src in files {
             // Compute relative path from source root
             let rel = src.strip_prefix(source_root).map_err(|_| {
-                Error::Pipeline(format!("source path not under root: {}", src.display()))
+                Error::Pipeline(PipelineError::SourceNotUnderRoot(src.to_path_buf()))
             })?;
 
             let dst = self.out_dir.join(rel);
@@ -477,9 +495,7 @@ impl Pipeline {
         let mut input = String::new();
         io::stdin().read_line(&mut input)?;
         if !input.trim().eq_ignore_ascii_case("y") {
-            return Err(Error::Pipeline(
-                "in-place modification cancelled by user".into(),
-            ));
+            return Err(Error::Pipeline(PipelineError::CancelledByUser));
         }
         Ok(())
     }

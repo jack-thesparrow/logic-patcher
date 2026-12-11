@@ -67,10 +67,10 @@ pub use format::{
     check_payload_bounds, find_anchor_strict, patch, payload_len, read_student_identity,
     validate_tc_string,
 };
-pub use fsio::{atomic_write, ensure_dir, read_binary};
+pub use fsio::{FsioError, MAX_INPUT_BYTES, atomic_write, ensure_dir, read_binary};
 pub use identity::{IdentityError, StudentIdentity, extract_identity};
 pub use mutf8::{DecodeError, MAX_UTF_LEN, byte_len, decode, encode, encode_checked};
-pub use naming::unique_destinations;
+pub use naming::{NamingError, unique_destinations};
 pub use outcome::{FileOutcome, OutcomeSummary, SkipReason};
-pub use pipeline::{CancelToken, InPlaceConfig, Pipeline, Summary, default_workers};
-pub use source::{FolderConfig, Source, is_logic_file};
+pub use pipeline::{CancelToken, InPlaceConfig, Pipeline, PipelineError, Summary, default_workers};
+pub use source::{FolderConfig, Source, SourceError, is_logic_file};

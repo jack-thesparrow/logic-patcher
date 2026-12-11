@@ -1,7 +1,11 @@
 //! Unified error type for the logic-patcher-core crate.
 
 use crate::format::{ParseError, PatchError};
+use crate::fsio::FsioError;
 use crate::identity::IdentityError;
+use crate::naming::NamingError;
+use crate::pipeline::PipelineError;
+use crate::source::SourceError;
 use std::io;
 use thiserror::Error;
 
@@ -27,19 +31,19 @@ pub enum Error {
 
     /// Error from the source discovery layer.
     #[error("source error: {0}")]
-    Source(String),
+    Source(#[from] SourceError),
 
     /// Error from the processing pipeline.
     #[error("pipeline error: {0}")]
-    Pipeline(String),
+    Pipeline(#[from] PipelineError),
 
     /// Error from the naming/collision resolution layer.
     #[error("naming error: {0}")]
-    Naming(String),
+    Naming(#[from] NamingError),
 
     /// Error from the fsio layer.
     #[error("fsio error: {0}")]
-    Fsio(String),
+    Fsio(#[from] FsioError),
 
     /// UTF-8 conversion error.
     #[error("utf-8 error: {0}")]
