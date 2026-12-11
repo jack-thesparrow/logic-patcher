@@ -8,7 +8,7 @@ members = [
 exclude = ["fuzz"]
 
 [workspace.package]
-version = "2.0.1"
+version = "2.0.2"
 edition = "2024"
 # The true floor: gpui-ce 0.3 requires Rust 1.95. Keep this honest — bump
 # only when a dependency or language feature actually demands it, and test

@@ -3,7 +3,7 @@
 All notable changes to logic-patcher are recorded here. Dates follow the
 release tag dates.
 
-## Unreleased
+## 2.0.2 - 2026-12-11
 
 ### Removed
 
