@@ -1,6 +1,6 @@
 //! File system I/O utilities with atomic writes.
 
-use crate::error::Result;
+use crate::error::{Error, Result};
 use std::fs;
 use std::io::Write;
 use std::path::Path;
@@ -95,8 +95,26 @@ pub fn atomic_write(path: &Path, data: &[u8]) -> Result<()> {
     Ok(())
 }
 
-/// Read a file as bytes.
+/// Maximum input file size read into memory (64 MiB).
+///
+/// `.logic` files are a few kilobytes in practice; this bound keeps a
+/// pathological or mistakenly-selected multi-gigabyte file from being
+/// loaded wholesale into memory.
+pub const MAX_INPUT_BYTES: u64 = 64 * 1024 * 1024;
+
+/// Read a file as bytes, refusing files larger than [`MAX_INPUT_BYTES`].
+///
+/// The size is checked against metadata before reading. (A file that
+/// grows between the check and the read is still read whole; the cap is
+/// a guard against pathological inputs, not a hard streaming limit.)
 pub fn read_binary(path: &Path) -> Result<Vec<u8>> {
+    let len = fs::metadata(path)?.len();
+    if len > MAX_INPUT_BYTES {
+        return Err(Error::Fsio(format!(
+            "file too large: {len} bytes (limit {MAX_INPUT_BYTES} bytes): {}",
+            path.display()
+        )));
+    }
     Ok(fs::read(path)?)
 }
 
@@ -137,5 +155,21 @@ mod tests {
         let file = dir.path().join("test.logic");
         fs::write(&file, b"content").unwrap();
         assert_eq!(read_binary(&file).unwrap(), b"content");
+    }
+
+    #[test]
+    fn read_binary_refuses_oversized_file() {
+        let dir = tempdir().unwrap();
+        let file = dir.path().join("huge.logic");
+        // Sparse file: metadata reports the full logical size without
+        // writing that many bytes.
+        let f = fs::File::create(&file).unwrap();
+        f.set_len(MAX_INPUT_BYTES + 1).unwrap();
+        drop(f);
+        let err = read_binary(&file).unwrap_err();
+        assert!(
+            err.to_string().contains("too large"),
+            "unexpected error: {err}"
+        );
     }
 }
