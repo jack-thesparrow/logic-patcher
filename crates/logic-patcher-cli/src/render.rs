@@ -83,18 +83,17 @@ pub fn run(args: &crate::args::Args) -> Result<Summary, ExitCode> {
         cancel,
         on_event: Some({
             let json_results = json_results.clone();
-            let output_dir = output_dir.clone();
             let progress_bar = progress_bar.clone();
             Box::new(move |e| {
                 if json_enabled {
                     json_results
                         .lock()
-                        .unwrap()
-                        .push(event_to_json(e, &output_dir));
+                        .unwrap_or_else(|poison| poison.into_inner())
+                        .push(event_to_json(e));
                     return;
                 }
                 if show_progress {
-                    let mut guard = progress_bar.lock().unwrap();
+                    let mut guard = progress_bar.lock().unwrap_or_else(|p| p.into_inner());
                     match &e {
                         Event::Started { total_files } => {
                             let pb = ProgressBar::new(*total_files as u64);
@@ -143,7 +142,10 @@ pub fn run(args: &crate::args::Args) -> Result<Summary, ExitCode> {
     let elapsed = start.elapsed().as_millis() as u64;
 
     if args.json {
-        let results = json_results.lock().unwrap().clone();
+        let results = json_results
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone();
         print_json_summary(&result.summary, elapsed, &results);
     } else if !args.quiet {
         print_final_summary(&result.summary, elapsed);
@@ -177,7 +179,7 @@ fn expand_tilde(path: &Path) -> PathBuf {
     }
 }
 
-fn event_to_json(event: Event, output_dir: &std::path::Path) -> serde_json::Value {
+fn event_to_json(event: Event) -> serde_json::Value {
     match event {
         Event::Started { total_files } => serde_json::json!({
             "type": "started",
@@ -189,12 +191,15 @@ fn event_to_json(event: Event, output_dir: &std::path::Path) -> serde_json::Valu
             "index": index,
             "total": total
         }),
-        Event::FilePatched { path, identity } => {
-            let output = output_dir.join(path.file_name().unwrap());
+        Event::FilePatched {
+            path,
+            destination,
+            identity,
+        } => {
             serde_json::json!({
                 "type": "file_patched",
                 "input": path,
-                "output": output,
+                "output": destination,
                 "name": identity.name,
                 "roll": identity.roll
             })
@@ -298,7 +303,10 @@ fn print_json_summary(summary: &Summary, elapsed_ms: u64, results: &[serde_json:
         },
         "files": results,
     });
-    println!("{}", serde_json::to_string_pretty(&json).unwrap());
+    match serde_json::to_string_pretty(&json) {
+        Ok(text) => println!("{text}"),
+        Err(err) => eprintln!("error: failed to serialize JSON summary: {err}"),
+    }
 }
 
 fn determine_exit_code(summary: &Summary) -> Result<Summary, ExitCode> {
@@ -306,9 +314,32 @@ fn determine_exit_code(summary: &Summary) -> Result<Summary, ExitCode> {
         Err(ExitCode::NoFiles)
     } else if summary.errors > 0 {
         Err(ExitCode::Error)
-    } else if summary.changed == 0 {
-        Err(ExitCode::NoPatched)
     } else {
         Ok(summary.clone())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use logic_patcher_core::{Event, StudentIdentity};
+    use std::path::PathBuf;
+
+    #[test]
+    fn event_to_json_reports_the_real_destination() {
+        // With --preserve-structure the destination is not
+        // output_dir/file_name; the JSON must carry the pipeline's
+        // actual destination verbatim.
+        let event = Event::FilePatched {
+            path: PathBuf::from("/in/sub/a.logic"),
+            destination: PathBuf::from("/out/sub/a.logic"),
+            identity: StudentIdentity::new("Jane".into(), "R1".into()),
+        };
+        let json = event_to_json(event);
+        assert_eq!(json["type"], "file_patched");
+        assert_eq!(json["input"], "/in/sub/a.logic");
+        assert_eq!(json["output"], "/out/sub/a.logic");
+        assert_eq!(json["name"], "Jane");
+        assert_eq!(json["roll"], "R1");
     }
 }

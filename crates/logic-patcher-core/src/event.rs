@@ -30,6 +30,8 @@ pub enum Event {
     FilePatched {
         /// File that was patched.
         path: PathBuf,
+        /// Destination the patched file was written to.
+        destination: PathBuf,
         /// Identity written into the file.
         identity: StudentIdentity,
     },
@@ -85,7 +87,7 @@ impl Event {
             Event::FileStarted { path, index, total } => {
                 format!("[..] ({}/{}) {}", index, total, path.display())
             }
-            Event::FilePatched { path, identity } => {
+            Event::FilePatched { path, identity, .. } => {
                 format!(
                     "[OK] {} -> {} {}",
                     path.display(),

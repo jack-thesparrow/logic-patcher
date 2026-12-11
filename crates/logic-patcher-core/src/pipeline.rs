@@ -245,10 +245,13 @@ impl Pipeline {
     fn emit_outcome_events(&self, outcome: &FileOutcome, completed: usize, total: usize) {
         match outcome {
             FileOutcome::Patched {
-                source, identity, ..
+                source,
+                destination,
+                identity,
             } => {
                 self.emit(Event::FilePatched {
                     path: source.clone(),
+                    destination: destination.clone(),
                     identity: identity.clone(),
                 });
             }

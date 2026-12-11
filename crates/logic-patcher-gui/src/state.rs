@@ -556,6 +556,7 @@ mod tests {
 
         state.apply_event(&Event::FilePatched {
             path: PathBuf::from("a.logic"),
+            destination: PathBuf::from("/tmp/replaced_output/a.logic"),
             identity: StudentIdentity::new("A".into(), "1".into()),
         });
         state.apply_event(&Event::Progress {

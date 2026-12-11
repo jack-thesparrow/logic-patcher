@@ -120,7 +120,6 @@ pub enum ExitCode {
     Error = 1,
     Usage = 2,
     NoFiles = 3,
-    NoPatched = 4,
 }
 
 impl From<ExitCode> for i32 {
