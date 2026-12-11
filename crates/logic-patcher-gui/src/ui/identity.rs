@@ -59,14 +59,14 @@ impl PatcherView {
         {
             let field_idx = Self::field_index(field);
             if value.is_empty() {
-                self.input_scroll[field_idx] = px(0.0);
-            } else if self.active_field == Some(field)
-                && let Some(bounds) = self.input_bounds[field_idx]
+                self.text.input_scroll[field_idx] = px(0.0);
+            } else if self.text.active_field == Some(field)
+                && let Some(bounds) = self.text.input_bounds[field_idx]
             {
                 let visible = f32::from(bounds.size.width) - 20.0;
-                let gb = &self.grapheme_bounds[field_idx];
+                let gb = &self.text.grapheme_bounds[field_idx];
                 if visible > 40.0 && !gb.is_empty() {
-                    let pos = self.cursor_pos.min(grapheme_count(value));
+                    let pos = self.text.cursor_pos.min(grapheme_count(value));
                     let rel_start = f32::from(bounds.origin.x) + 10.0;
                     let painted_end = {
                         let last = gb.last().unwrap();
@@ -77,7 +77,7 @@ impl PatcherView {
                     } else {
                         painted_end
                     };
-                    let off = f32::from(self.input_scroll[field_idx]);
+                    let off = f32::from(self.text.input_scroll[field_idx]);
                     let text_pos = painted_cursor + off;
                     let total = painted_end + off;
                     let mut new_off = off;
@@ -86,7 +86,7 @@ impl PatcherView {
                     } else if painted_cursor > visible - 24.0 {
                         new_off = text_pos - (visible - 24.0);
                     }
-                    self.input_scroll[field_idx] =
+                    self.text.input_scroll[field_idx] =
                         px(new_off.clamp(0.0, (total - visible).max(0.0)));
                 }
             }
@@ -97,9 +97,9 @@ impl PatcherView {
         // The previous code cleared them in the container's own prepaint,
         // which ran after the graphemes were recorded and wiped them, leaving
         // click-to-cursor mapping to fall back to a linear guess.
-        self.grapheme_bounds[Self::field_index(field)].clear();
-        let is_active = self.active_field == Some(field);
-        let show_cursor = is_active && self.cursor_visible && !self.state.running;
+        self.text.grapheme_bounds[Self::field_index(field)].clear();
+        let is_active = self.text.active_field == Some(field);
+        let show_cursor = is_active && self.text.cursor_visible && !self.state.running;
         let border_color = if invalid {
             theme.danger
         } else if is_active {
@@ -109,18 +109,18 @@ impl PatcherView {
         };
 
         let cursor_pos = if is_active {
-            self.cursor_pos.min(grapheme_count(value))
+            self.text.cursor_pos.min(grapheme_count(value))
         } else {
             0
         };
         let selection = is_active.then(|| self.selected_range(field)).flatten();
         let input_font = text_input_font();
-        let space_width = self.space_width;
+        let space_width = self.text.space_width;
         let mut text = div()
             .h_full()
             .flex()
             .flex_shrink_0()
-            .ml(-self.input_scroll[Self::field_index(field)])
+            .ml(-self.text.input_scroll[Self::field_index(field)])
             .items_center()
             .text_color(theme.text)
             .font(input_font.clone())
@@ -165,7 +165,7 @@ impl PatcherView {
                 .font(font)
                 .on_prepaint(cx.listener(
                     move |this, event: &gpui::InteractivityPrepaint, _, _| {
-                        let bounds = &mut this.grapheme_bounds[Self::field_index(field)];
+                        let bounds = &mut this.text.grapheme_bounds[Self::field_index(field)];
                         if bounds.len() <= index {
                             bounds.resize(index + 1, event.bounds);
                         } else {
@@ -219,26 +219,29 @@ impl PatcherView {
                     .cursor_text()
                     .on_prepaint(cx.listener(
                         move |this, event: &gpui::InteractivityPrepaint, _, _cx| {
-                            this.input_bounds[Self::field_index(field)] = Some(event.bounds);
+                            this.text.input_bounds[Self::field_index(field)] = Some(event.bounds);
                         },
                     ))
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(move |this, event: &gpui::MouseDownEvent, window, cx| {
-                            this.active_field = Some(field);
-                            this.cursor_pos = this.cursor_for_pointer(field, event.position.x);
-                            this.selection_start = None;
-                            this.cursor_visible = true;
+                            this.text.active_field = Some(field);
+                            this.text.cursor_pos = this.cursor_for_pointer(field, event.position.x);
+                            this.text.selection_start = None;
+                            this.text.cursor_visible = true;
                             window.focus(&this.focus_handle, cx);
                             cx.notify();
                         }),
                     )
                     .on_mouse_move(
                         cx.listener(move |this, event: &gpui::MouseMoveEvent, _, cx| {
-                            if event.dragging() && this.active_field == Some(field) {
-                                this.selection_start.get_or_insert(this.cursor_pos);
-                                this.cursor_pos = this.cursor_for_pointer(field, event.position.x);
-                                this.cursor_visible = true;
+                            if event.dragging() && this.text.active_field == Some(field) {
+                                this.text
+                                    .selection_start
+                                    .get_or_insert(this.text.cursor_pos);
+                                this.text.cursor_pos =
+                                    this.cursor_for_pointer(field, event.position.x);
+                                this.text.cursor_visible = true;
                                 cx.notify();
                             }
                         }),

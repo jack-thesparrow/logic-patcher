@@ -62,19 +62,29 @@ impl ActiveTab {
     }
 }
 
-/// Root GPUI view holding the patcher state, animation targets, cursor blink, and overlays.
-pub struct PatcherView {
-    state: PatcherState,
-    active_tab: ActiveTab,
+/// Text-editing state for the two identity fields (name / roll):
+/// focus, cursor and selection, plus the measured layout needed to map
+/// pointer positions to grapheme indices. Kept together because every
+/// identity-field interaction touches several of these at once.
+struct TextEditState {
     active_field: Option<ActiveField>,
-    inspect_target: Option<PathBuf>,
-    accent_theme: AccentTheme,
     cursor_visible: bool,
     cursor_pos: usize,
     selection_start: Option<usize>,
     input_bounds: [Option<Bounds<Pixels>>; 2],
     input_scroll: [Pixels; 2],
     grapheme_bounds: [Vec<Bounds<Pixels>>; 2],
+    space_width: Pixels,
+    space_measured: bool,
+}
+
+/// Root GPUI view holding the patcher state, animation targets, cursor blink, and overlays.
+pub struct PatcherView {
+    state: PatcherState,
+    active_tab: ActiveTab,
+    text: TextEditState,
+    inspect_target: Option<PathBuf>,
+    accent_theme: AccentTheme,
     menu_open: bool,
     menu_anim: f32,
     theme_submenu_open: bool,
@@ -84,8 +94,6 @@ pub struct PatcherView {
     tab_anim: f32,
     prev_tab: Option<ActiveTab>,
     tab_trans_start: std::time::Instant,
-    space_width: Pixels,
-    space_measured: bool,
     scrollbar_dragging: bool,
     scrollbar_grab_dy: Pixels,
     scrollbar_track: Option<Bounds<Pixels>>,
@@ -110,8 +118,8 @@ impl PatcherView {
                     .await;
                 let keep_going = this
                     .update(cx, |view, cx| {
-                        if view.active_field.is_some() && !view.state.running {
-                            view.cursor_visible = !view.cursor_visible;
+                        if view.text.active_field.is_some() && !view.state.running {
+                            view.text.cursor_visible = !view.text.cursor_visible;
                             cx.notify();
                         }
                     })
@@ -126,15 +134,19 @@ impl PatcherView {
         Self {
             state: PatcherState::default(),
             active_tab: ActiveTab::Patch,
-            active_field: Some(ActiveField::Name),
+            text: TextEditState {
+                active_field: Some(ActiveField::Name),
+                cursor_visible: true,
+                cursor_pos: 0,
+                selection_start: None,
+                input_bounds: [None, None],
+                input_scroll: [px(0.0), px(0.0)],
+                grapheme_bounds: std::array::from_fn(|_| Vec::new()),
+                space_width: px(4.0),
+                space_measured: false,
+            },
             inspect_target: None,
             accent_theme: AccentTheme::default(),
-            cursor_visible: true,
-            cursor_pos: 0,
-            selection_start: None,
-            input_bounds: [None, None],
-            input_scroll: [px(0.0), px(0.0)],
-            grapheme_bounds: std::array::from_fn(|_| Vec::new()),
             menu_open: false,
             menu_anim: 0.0,
             theme_submenu_open: false,
@@ -144,8 +156,6 @@ impl PatcherView {
             tab_anim: 0.0,
             prev_tab: None,
             tab_trans_start: std::time::Instant::now(),
-            space_width: px(4.0),
-            space_measured: false,
             scrollbar_dragging: false,
             scrollbar_grab_dy: px(0.0),
             scrollbar_track: None,
@@ -290,7 +300,7 @@ impl PatcherView {
         if self.state.running {
             return;
         }
-        let Some(field) = self.active_field else {
+        let Some(field) = self.text.active_field else {
             return;
         };
 
@@ -308,36 +318,36 @@ impl PatcherView {
                 "delete" => self.delete_word_forward(field),
                 "left" => self.move_cursor(
                     field,
-                    word_backward(self.text(field), self.cursor_pos),
+                    word_backward(self.text(field), self.text.cursor_pos),
                     false,
                 ),
                 "right" => self.move_cursor(
                     field,
-                    word_forward(self.text(field), self.cursor_pos),
+                    word_forward(self.text(field), self.text.cursor_pos),
                     false,
                 ),
                 _ => return,
             }
-            self.cursor_visible = true;
+            self.text.cursor_visible = true;
             cx.notify();
             return;
         }
 
         match key {
             "tab" => {
-                self.active_field = Some(match field {
+                self.text.active_field = Some(match field {
                     ActiveField::Name => ActiveField::Roll,
                     ActiveField::Roll => ActiveField::Name,
                 });
-                self.cursor_pos = 0;
-                self.selection_start = None;
+                self.text.cursor_pos = 0;
+                self.text.selection_start = None;
             }
             "backspace" => self.backspace(field),
             "delete" => self.delete_forward(field),
-            "left" => self.move_cursor(field, self.cursor_pos.saturating_sub(1), shift),
+            "left" => self.move_cursor(field, self.text.cursor_pos.saturating_sub(1), shift),
             "right" => self.move_cursor(
                 field,
-                (self.cursor_pos + 1).min(grapheme_count(self.text(field))),
+                (self.text.cursor_pos + 1).min(grapheme_count(self.text(field))),
                 shift,
             ),
             "home" => self.move_cursor(field, 0, false),
@@ -352,7 +362,7 @@ impl PatcherView {
                 }
             }
         }
-        self.cursor_visible = true;
+        self.text.cursor_visible = true;
         cx.notify();
     }
 
@@ -379,7 +389,7 @@ impl PatcherView {
 
     fn cursor_for_pointer(&self, field: ActiveField, pointer_x: Pixels) -> usize {
         let length = grapheme_count(self.text(field));
-        let grapheme_bounds = &self.grapheme_bounds[Self::field_index(field)];
+        let grapheme_bounds = &self.text.grapheme_bounds[Self::field_index(field)];
         if grapheme_bounds.len() == length {
             for (index, bounds) in grapheme_bounds.iter().enumerate() {
                 let midpoint = bounds.origin.x + bounds.size.width / 2.0;
@@ -389,7 +399,7 @@ impl PatcherView {
             }
             return length;
         }
-        let Some(bounds) = self.input_bounds[Self::field_index(field)] else {
+        let Some(bounds) = self.text.input_bounds[Self::field_index(field)] else {
             return length;
         };
         let content_width = bounds.size.width - px(20.0);
@@ -397,40 +407,42 @@ impl PatcherView {
             return length;
         }
         let fraction = ((pointer_x - bounds.origin.x - px(10.0)
-            + self.input_scroll[Self::field_index(field)])
+            + self.text.input_scroll[Self::field_index(field)])
             / content_width)
             .clamp(0.0, 1.0);
         (fraction * length as f32).round() as usize
     }
 
     fn selected_range(&self, field: ActiveField) -> Option<std::ops::Range<usize>> {
-        let anchor = self.selection_start?;
-        let end = self.cursor_pos.min(grapheme_count(self.text(field)));
+        let anchor = self.text.selection_start?;
+        let end = self.text.cursor_pos.min(grapheme_count(self.text(field)));
         (anchor != end).then(|| anchor.min(end)..anchor.max(end))
     }
 
     fn clear_selection(&mut self) {
-        self.selection_start = None;
+        self.text.selection_start = None;
     }
 
     fn move_cursor(&mut self, field: ActiveField, position: usize, extend: bool) {
         let position = position.min(grapheme_count(self.text(field)));
         if extend {
-            self.selection_start.get_or_insert(self.cursor_pos);
+            self.text
+                .selection_start
+                .get_or_insert(self.text.cursor_pos);
         } else {
             self.clear_selection();
         }
-        self.cursor_pos = position;
+        self.text.cursor_pos = position;
     }
 
     fn replace_selection(&mut self, field: ActiveField, replacement: &str) {
         let range = self
             .selected_range(field)
-            .unwrap_or(self.cursor_pos..self.cursor_pos);
+            .unwrap_or(self.text.cursor_pos..self.text.cursor_pos);
         let start = grapheme_byte_offset(self.text(field), range.start);
         let end = grapheme_byte_offset(self.text(field), range.end);
         self.text_mut(field).replace_range(start..end, replacement);
-        self.cursor_pos = range.start + grapheme_count(replacement);
+        self.text.cursor_pos = range.start + grapheme_count(replacement);
         self.clear_selection();
         match field {
             ActiveField::Name => self.state.name_invalid = false,
@@ -442,15 +454,15 @@ impl PatcherView {
         let start = grapheme_byte_offset(self.text(field), range.start);
         let end = grapheme_byte_offset(self.text(field), range.end);
         self.text_mut(field).replace_range(start..end, "");
-        self.cursor_pos = range.start;
+        self.text.cursor_pos = range.start;
         self.clear_selection();
     }
 
     fn backspace(&mut self, field: ActiveField) {
         if let Some(range) = self.selected_range(field) {
             self.delete_range(field, range);
-        } else if self.cursor_pos > 0 {
-            self.delete_range(field, self.cursor_pos - 1..self.cursor_pos);
+        } else if self.text.cursor_pos > 0 {
+            self.delete_range(field, self.text.cursor_pos - 1..self.text.cursor_pos);
         }
     }
 
@@ -459,8 +471,8 @@ impl PatcherView {
             self.delete_range(field, range);
         } else {
             let end = grapheme_count(self.text(field));
-            if self.cursor_pos < end {
-                self.delete_range(field, self.cursor_pos..self.cursor_pos + 1);
+            if self.text.cursor_pos < end {
+                self.delete_range(field, self.text.cursor_pos..self.text.cursor_pos + 1);
             }
         }
     }
@@ -469,8 +481,8 @@ impl PatcherView {
         if let Some(range) = self.selected_range(field) {
             self.delete_range(field, range);
         } else {
-            let start = word_backward(self.text(field), self.cursor_pos);
-            self.delete_range(field, start..self.cursor_pos);
+            let start = word_backward(self.text(field), self.text.cursor_pos);
+            self.delete_range(field, start..self.text.cursor_pos);
         }
     }
 
@@ -478,14 +490,14 @@ impl PatcherView {
         if let Some(range) = self.selected_range(field) {
             self.delete_range(field, range);
         } else {
-            let end = word_forward(self.text(field), self.cursor_pos);
-            self.delete_range(field, self.cursor_pos..end);
+            let end = word_forward(self.text(field), self.text.cursor_pos);
+            self.delete_range(field, self.text.cursor_pos..end);
         }
     }
 
     fn select_all(&mut self, field: ActiveField) {
-        self.selection_start = Some(0);
-        self.cursor_pos = grapheme_count(self.text(field));
+        self.text.selection_start = Some(0);
+        self.text.cursor_pos = grapheme_count(self.text(field));
     }
 
     fn copy_selection(&self, field: ActiveField, cx: &mut Context<Self>) {
@@ -890,7 +902,7 @@ impl Render for PatcherView {
         // layout, so space graphemes are rendered as fixed-width blocks of
         // this width instead of glyphs. Measuring once keeps per-frame
         // render cost down, which matters during window drag-resize.
-        if !self.space_measured {
+        if !self.text.space_measured {
             let measured_space = window
                 .text_system()
                 .layout_line(
@@ -908,12 +920,12 @@ impl Render for PatcherView {
                     }],
                 )
                 .width;
-            self.space_width = if measured_space > px(0.5) {
+            self.text.space_width = if measured_space > px(0.5) {
                 measured_space
             } else {
                 px(4.0)
             };
-            self.space_measured = true;
+            self.text.space_measured = true;
         }
 
         // Timed tab crossfade: fixed 240ms ease-in-out, like modern UIs.
