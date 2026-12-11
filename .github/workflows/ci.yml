@@ -54,12 +54,11 @@ jobs:
         run: cargo fmt --all -- --check
 
       - name: Clippy
-        if: matrix.os == 'ubuntu-latest'
         run: cargo clippy --workspace --all-targets --all-features -- -D warnings
 
       - name: Build docs
         if: matrix.os == 'ubuntu-latest'
-        run: cargo doc --workspace --all-features --no-deps
+        run: RUSTDOCFLAGS="-D warnings" cargo doc --workspace --all-features --no-deps
 
   msrv:
     name: MSRV (1.95)
@@ -81,3 +80,24 @@ jobs:
 
       - name: Check workspace builds on MSRV
         run: cargo check --workspace --all-features
+
+  coverage:
+    name: Coverage (core)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # stable
+        with:
+          components: llvm-tools-preview
+
+      - name: Install cargo-llvm-cov
+        run: cargo install cargo-llvm-cov --locked
+
+      # Gate is a ratchet just below the measured baseline (89.44% lines,
+      # 2026-12-11). Raise it as coverage improves; never lower it to make
+      # a red build pass. Core only: the GUI's GPUI render code has no
+      # coverage harness yet.
+      - name: Core line coverage >= 88%
+        run: cargo llvm-cov -p logic-patcher-core --all-features --summary-only --fail-under-lines 88
