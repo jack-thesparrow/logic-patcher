@@ -22,7 +22,7 @@ pirate-audio = ["dep:libloading"]
 
 [dependencies]
 logic-patcher-core = { path = "../logic-patcher-core" }
-libloading = { version = "0.8", optional = true }
+libloading = { version = "0.9", optional = true }
 anyhow = "1"
 gpui = { package = "gpui-ce", version = "0.3" }
 gpui_platform = { package = "gpui_ce_platform", version = "0.3" }
