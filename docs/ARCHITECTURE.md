@@ -128,10 +128,13 @@ Nothing else in the stream is interpreted or rewritten.
   following disabled is a `Skipped(SymlinkRejected)` outcome, not an
   error.
 - **Outcomes.** Every input file produces exactly one `FileOutcome`:
-  `Patched`, `AlreadyCurrent` (no write performed), `Skipped` (with a
-  `SkipReason`: anchor not found, not a `.logic` file, output dir pruned,
-  symlink rejected, dry run), or `Error`. The run summary
-  (`changed`/`unchanged`/`errors`/…) is a fold over these.
+  `Patched`, `AlreadyCurrent`, `Skipped` (with a `SkipReason`: anchor
+  not found, not a `.logic` file, output dir pruned, symlink rejected,
+  dry run), or `Error`. Files that are skipped because their identity
+  can't be parsed, and files that are already current, are copied to
+  the output unchanged (except in dry-run or in-place mode), so the
+  output folder is always a complete mirror of the inputs. The run
+  summary (`changed`/`unchanged`/`errors`/…) is a fold over these.
 - **Execution.** Files are processed on a rayon pool (`--jobs`,
   `--no-parallel` selects sequential). A `CancelToken` is checked
   between files, so cancellation never interrupts a file mid-write.
@@ -194,7 +197,8 @@ regardless of intent:
    name/roll whose encoded length fits the 65,535-byte budget.
 4. **Mismatches abort that file's patch.** If the stored payload doesn't
    decode to what the caller expects to replace, the file is reported
-   and left alone.
+   as skipped; the source is left alone (an unchanged copy may still be
+   written to the output destination, per the mirroring rule above).
 5. **Dry-run performs zero writes.** Skipped-with-`DryRun` is an outcome,
    not a special code path that might forget a write.
 6. **Outputs never clobber inputs** except in explicit in-place mode

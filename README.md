@@ -56,6 +56,9 @@ originals are not modified.
   folder tree in the output.
 - Atomic writes: output is written to a temporary file and renamed into
   place, so a crash mid-write cannot corrupt a half-patched file.
+- Files whose identity can't be recognized are copied to the output
+  unchanged and reported as skipped, so the output folder always mirrors
+  the input tree exactly.
 - A GUI with the same engine: drag-and-drop, live progress, and light or
   dark theme following your system.
 - Shell completions and a man page can be generated from the binary

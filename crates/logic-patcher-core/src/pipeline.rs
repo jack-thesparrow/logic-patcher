@@ -284,6 +284,18 @@ impl Pipeline {
         self.emit(Event::Progress { completed, total });
     }
 
+    /// Copy a file unchanged to its destination (skipped/already-current
+    /// mirroring, so the output folder stays a complete copy of the inputs).
+    /// No-op in dry-run mode or when the destination is the source itself.
+    fn copy_unchanged(&self, src: &Path, dst: &Path, data: &[u8]) -> Result<()> {
+        if self.dry_run || src == dst {
+            return Ok(());
+        }
+        atomic_write(dst, data)?;
+        preserve_permissions(src, dst)?;
+        Ok(())
+    }
+
     fn process_one(&self, src: &Path, dst: &Path) -> FileOutcome {
         if self.cancel.is_cancelled() {
             return FileOutcome::Cancelled {
@@ -321,29 +333,36 @@ impl Pipeline {
         let parsed = match read_student_identity(&data) {
             Ok(parsed) => parsed,
             Err(error) => {
-                if !self.dry_run && src != dst {
-                    if let Err(error) = atomic_write(dst, &data) {
-                        return FileOutcome::Failed {
-                            source: src.to_path_buf(),
-                            error: error.to_string(),
-                        };
-                    }
-                    if let Err(error) = preserve_permissions(src, dst) {
-                        return FileOutcome::Failed {
-                            source: src.to_path_buf(),
-                            error: error.to_string(),
-                        };
-                    }
+                // Mirror the file unchanged into the output so the output
+                // folder stays a complete copy of the inputs; the source
+                // itself is never touched.
+                if let Err(copy_error) = self.copy_unchanged(src, dst, &data) {
+                    return FileOutcome::Failed {
+                        source: src.to_path_buf(),
+                        error: copy_error.to_string(),
+                    };
                 }
+                let reason = match &error {
+                    crate::format::ParseError::AnchorNotFound => SkipReason::AnchorNotFound,
+                    _ => SkipReason::Other(format!("not patched: {error}")),
+                };
                 return FileOutcome::Skipped {
                     source: src.to_path_buf(),
-                    reason: SkipReason::Other(format!("not patched: {error}")),
+                    reason,
                 };
             }
         };
 
         let new_raw = self.new_identity.to_string();
         if parsed.raw == new_raw {
+            // Already current: mirror unchanged like the skipped path above,
+            // so a fresh output directory still receives a complete copy.
+            if let Err(copy_error) = self.copy_unchanged(src, dst, &data) {
+                return FileOutcome::Failed {
+                    source: src.to_path_buf(),
+                    error: copy_error.to_string(),
+                };
+            }
             return FileOutcome::AlreadyCurrent {
                 source: src.to_path_buf(),
                 destination: dst.to_path_buf(),
@@ -681,5 +700,53 @@ mod tests {
         let mut steps = progress_steps.lock().unwrap().clone();
         steps.sort_unstable();
         assert_eq!(steps, vec![(1, 3), (2, 3), (3, 3)]);
+    }
+
+    #[test]
+    fn already_current_file_is_copied_to_output_unchanged() {
+        let input = tempdir().unwrap();
+        let output = tempdir().unwrap();
+        let src = make_logic_file(input.path(), "Same", "BT24CS001");
+
+        let pipeline = Pipeline::new(
+            Source::folder(input.path()),
+            output.path().to_path_buf(),
+            StudentIdentity::new("Same".into(), "BT24CS001".into()),
+        );
+        let outcomes = pipeline.run_with_outcomes().unwrap();
+
+        assert_eq!(outcomes.len(), 1);
+        assert!(matches!(outcomes[0], FileOutcome::AlreadyCurrent { .. },));
+        let dst = output.path().join(src.file_name().unwrap());
+        assert_eq!(std::fs::read(&dst).unwrap(), std::fs::read(&src).unwrap());
+    }
+
+    #[test]
+    fn anchor_missing_file_is_copied_unchanged_and_skipped() {
+        let input = tempdir().unwrap();
+        let output = tempdir().unwrap();
+        let src = input.path().join("mystery.logic");
+        std::fs::write(&src, b"not a real logic file").unwrap();
+
+        let pipeline = Pipeline::new(
+            Source::folder(input.path()),
+            output.path().to_path_buf(),
+            StudentIdentity::new("New".into(), "BT24CS999".into()),
+        );
+        let outcomes = pipeline.run_with_outcomes().unwrap();
+
+        assert_eq!(outcomes.len(), 1);
+        assert!(matches!(
+            &outcomes[0],
+            FileOutcome::Skipped {
+                reason: SkipReason::AnchorNotFound,
+                ..
+            }
+        ));
+        let dst = output.path().join("mystery.logic");
+        assert_eq!(
+            std::fs::read(&dst).unwrap(),
+            b"not a real logic file".to_vec()
+        );
     }
 }
