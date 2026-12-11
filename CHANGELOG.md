@@ -5,6 +5,11 @@ release tag dates.
 
 ## Unreleased
 
+### Removed
+
+- macOS support: dropped from CI, release targets, and the GUI updater.
+  Supported platforms are now Linux and Windows.
+
 ### Changed
 
 - `extract` no longer deletes a non-empty output directory. It fails with a

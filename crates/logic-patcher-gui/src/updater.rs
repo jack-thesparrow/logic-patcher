@@ -124,9 +124,6 @@ fn select_platform_asset<'a>(
             .iter()
             .find(|a| a.name.contains("gui") && a.name.ends_with(".exe"))
             .or_else(|| assets.iter().find(|a| a.name.ends_with(".exe"))),
-        "macos" => assets
-            .iter()
-            .find(|a| a.name.ends_with(".dmg") || a.name.ends_with(".app.tar.gz")),
         _ => None,
     }
 }

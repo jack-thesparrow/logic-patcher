@@ -82,7 +82,8 @@ Vulkan, fontconfig); the `.deb` declares them for you.
 
 ### From source
 
-Building requires Rust 1.95 or newer (the workspace MSRV). On Linux, the
+Building requires Rust 1.95 or newer (the workspace MSRV). Supported
+platforms are Linux and Windows; macOS is not supported. On Linux, the
 GUI additionally needs its system libraries installed first, e.g. on
 Debian/Ubuntu:
 

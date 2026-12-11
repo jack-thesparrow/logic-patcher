@@ -1035,7 +1035,7 @@ impl Render for PatcherView {
     }
 }
 
-/// Invisible edge & corner hitboxes enabling drag-resizing on Wayland, X11, Windows, and macOS.
+/// Invisible edge & corner hitboxes enabling drag-resizing on Wayland, X11, and Windows.
 fn render_resize_handles() -> Vec<gpui::AnyElement> {
     let edge = px(5.0);
     let corner = px(10.0);
@@ -1184,7 +1184,6 @@ fn text_input_font() -> gpui::Font {
     let mut font = gpui::font(".SystemUIFont");
     font.fallbacks = Some(FontFallbacks::from_fonts(vec![
         "Noto Color Emoji".to_owned(),
-        "Apple Color Emoji".to_owned(),
         "Segoe UI Emoji".to_owned(),
     ]));
     font
@@ -1199,7 +1198,6 @@ fn text_input_font() -> gpui::Font {
 fn emoji_font() -> gpui::Font {
     let mut font = gpui::font("Noto Color Emoji");
     font.fallbacks = Some(FontFallbacks::from_fonts(vec![
-        "Apple Color Emoji".to_owned(),
         "Segoe UI Emoji".to_owned(),
         "Noto Sans Symbols 2".to_owned(),
     ]));
