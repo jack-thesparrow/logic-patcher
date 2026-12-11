@@ -31,3 +31,6 @@ fuzz/corpus/
 fuzz/artifacts/
 fuzz/target/
 fuzz/Cargo.lock
+
+# Local review scratch (kept untracked)
+REVIEW.md
