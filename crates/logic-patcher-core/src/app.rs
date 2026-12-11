@@ -301,28 +301,32 @@ pub fn spawn_patch_job(config: PatchConfig) -> Receiver<Event> {
             }
         };
 
-        if let Some(handler) = config.on_event {
-            pipeline = pipeline.with_event_handler(handler);
-        }
-
-        // Also forward events to the channel for the GUI
+        // Compose handlers: forward every event to the channel and also
+        // invoke the caller's handler. (Registering a second handler with
+        // with_event_handler would replace, not compose.)
+        let user_handler = config.on_event;
         pipeline = pipeline.with_event_handler({
             let tx = tx.clone();
             move |event| {
+                if let Some(handler) = &user_handler {
+                    handler(event.clone());
+                }
                 let _ = tx.send(event);
             }
         });
 
+        // The pipeline emits its own Finished (with real counts) on success.
+        // Only synthesize one when the run failed before reaching it.
         if let Err(err) = pipeline.run_with_outcomes() {
             let _ = tx.send(Event::FileError {
                 path: PathBuf::new(),
                 error: err.to_string(),
             });
+            let _ = tx.send(Event::Finished {
+                changed: 0,
+                total: 0,
+            });
         }
-        let _ = tx.send(Event::Finished {
-            changed: 0,
-            total: 0,
-        });
     });
 
     rx
@@ -363,27 +367,31 @@ pub fn spawn_extract_job(config: ExtractConfig) -> Receiver<Event> {
         .with_in_place(true, None, true)
         .with_cancellation(config.cancel);
 
-        if let Some(handler) = config.on_event {
-            pipeline = pipeline.with_event_handler(handler);
-        }
-
+        // Compose handlers: forward every event to the channel and also
+        // invoke the caller's handler (see spawn_patch_job).
+        let user_handler = config.on_event;
         pipeline = pipeline.with_event_handler({
             let tx = tx.clone();
             move |event| {
+                if let Some(handler) = &user_handler {
+                    handler(event.clone());
+                }
                 let _ = tx.send(event);
             }
         });
 
+        // The pipeline emits its own Finished (with real counts) on success.
+        // Only synthesize one when the run failed before reaching it.
         if let Err(err) = pipeline.run_with_outcomes() {
             let _ = tx.send(Event::FileError {
                 path: PathBuf::new(),
                 error: err.to_string(),
             });
+            let _ = tx.send(Event::Finished {
+                changed: 0,
+                total: 0,
+            });
         }
-        let _ = tx.send(Event::Finished {
-            changed: 0,
-            total: 0,
-        });
     });
 
     rx
@@ -720,5 +728,46 @@ mod tests {
         let count = extract_into(&config).unwrap();
         assert!(count > 0);
         assert!(out.exists());
+    }
+
+    #[test]
+    fn spawn_patch_job_emits_exactly_one_finished_with_real_counts() {
+        let dir = tempdir().unwrap();
+        make_logic_file(dir.path(), "Old", "BT24CS001");
+        let out = tempdir().unwrap();
+
+        let seen_by_user_handler = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let seen_clone = seen_by_user_handler.clone();
+
+        let config = PatchConfig {
+            identity: StudentIdentity::new("New".into(), "BT24CS999".into()),
+            source: PatchSource::Folder {
+                path: dir.path().to_path_buf(),
+                config: FolderConfig {
+                    recursive: true,
+                    follow_symlinks: false,
+                },
+            },
+            output_dir: out.path().to_path_buf(),
+            options: PatchOptions::default(),
+            cancel: CancelToken::default(),
+            on_event: Some(Box::new(move |_event| {
+                seen_clone.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            })),
+        };
+
+        let rx = spawn_patch_job(config);
+        let mut finished: Vec<(usize, usize)> = Vec::new();
+        for event in rx {
+            if let Event::Finished { changed, total } = event {
+                finished.push((changed, total));
+            }
+        }
+
+        // Regression: the spawn wrapper used to send a second synthetic
+        // Finished{0,0} after the pipeline's own, double-printing summaries.
+        assert_eq!(finished, vec![(1, 1)]);
+        // The caller's handler must be composed, not replaced.
+        assert!(seen_by_user_handler.load(std::sync::atomic::Ordering::Relaxed) > 0);
     }
 }
