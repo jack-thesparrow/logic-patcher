@@ -1,0 +1,36 @@
+name: Fuzz
+
+# Short scheduled fuzz runs over the .logic parser. The deterministic
+# mutation test in the core test suite covers this in every PR; libFuzzer
+# here explores deeper mutations weekly. A crash uploads no artifacts by
+# default — check the run log for the reproducer input it prints.
+
+on:
+  schedule:
+    - cron: "0 4 * * 1" # Mondays 04:00 UTC
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  fuzz:
+    name: Fuzz read_identity (120s)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install nightly Rust toolchain (required by cargo-fuzz)
+        uses: dtolnay/rust-toolchain@nightly
+
+      - name: Cache cargo
+        uses: Swatinem/rust-cache@v2
+        with:
+          key: fuzz
+
+      - name: Install cargo-fuzz
+        run: cargo install cargo-fuzz --locked
+
+      - name: Fuzz the identity parser
+        working-directory: fuzz
+        run: cargo fuzz run read_identity -- -max_total_time=120 -timeout=10
