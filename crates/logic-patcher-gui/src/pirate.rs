@@ -486,7 +486,7 @@ struct WaveOutBuffer {
 struct WaveOutDevice {
     lib: libloading::Library,
     hout: *mut c_void,
-    buffers: Vec<Box<WaveOutBuffer>>,
+    buffers: Vec<WaveOutBuffer>,
     next: usize,
     prepare_hdr: unsafe extern "C" fn(*mut c_void, *mut WaveHdr, u32) -> u32,
     unprepare_hdr: unsafe extern "C" fn(*mut c_void, *mut WaveHdr, u32) -> u32,
@@ -547,22 +547,20 @@ impl WaveOutDevice {
             return None;
         }
         let buffers = (0..8)
-            .map(|_| {
-                Box::new(WaveOutBuffer {
-                    header: WaveHdr {
-                        lp_data: std::ptr::null_mut(),
-                        dw_buffer_length: 0,
-                        dw_bytes_recorded: 0,
-                        dw_user: 0,
-                        dw_flags: 0,
-                        dw_loops: 0,
-                        lp_next: std::ptr::null_mut(),
-                        reserved: 0,
-                    },
-                    data: vec![0u8; 4096],
-                    prepared: false,
-                    in_use: false,
-                })
+            .map(|_| WaveOutBuffer {
+                header: WaveHdr {
+                    lp_data: std::ptr::null_mut(),
+                    dw_buffer_length: 0,
+                    dw_bytes_recorded: 0,
+                    dw_user: 0,
+                    dw_flags: 0,
+                    dw_loops: 0,
+                    lp_next: std::ptr::null_mut(),
+                    reserved: 0,
+                },
+                data: vec![0u8; 4096],
+                prepared: false,
+                in_use: false,
             })
             .collect();
         Some(Self {
@@ -590,8 +588,7 @@ impl PcmDevice for WaveOutDevice {
                     return false;
                 }
                 let mut found = None;
-                for i in 0..self.buffers.len() {
-                    let buf = &self.buffers[i];
+                for (i, buf) in self.buffers.iter().enumerate() {
                     if !buf.in_use || buf.header.dw_flags & WHDR_DONE != 0 {
                         found = Some(i);
                         break;
