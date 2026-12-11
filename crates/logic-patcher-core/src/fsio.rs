@@ -1,5 +1,10 @@
 //! File system I/O utilities with atomic writes.
 
+// The only unsafe code in this crate: the Windows MoveFileExW call in
+// `atomic_write`, with a SAFETY comment at the block. Scoped to this
+// module; the rest of the crate inherits the workspace `deny`.
+#![allow(unsafe_code)]
+
 use crate::error::{Error, Result};
 use std::fs;
 use std::io::Write;
