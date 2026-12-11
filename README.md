@@ -100,6 +100,12 @@ cargo install --path crates/logic-patcher-cli
 cargo install --path crates/logic-patcher-gui
 ```
 
+The GUI's hidden Pirate Mode chiptune plays through the native OS audio
+API (ALSA on Linux, WinMM on Windows) behind the default-on
+`pirate-audio` Cargo feature. Build with `--no-default-features` for a
+GUI with no audio FFI (the pixel art and pirate status text still ship,
+silently).
+
 ## Usage
 
 Patch every `.logic` file under a folder:
