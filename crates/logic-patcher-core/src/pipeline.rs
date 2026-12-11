@@ -13,6 +13,24 @@ use crate::outcome::{FileOutcome, OutcomeSummary, SkipReason};
 use crate::source::Source;
 use std::fs;
 use std::path::{Path, PathBuf};
+
+/// Errors from the processing pipeline itself (as opposed to per-file
+/// outcomes, which are reported as `FileOutcome::Failed`).
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum PipelineError {
+    /// The worker thread pool could not be built.
+    #[error("thread pool build failed: {0}")]
+    ThreadPool(#[from] rayon::ThreadPoolBuildError),
+
+    /// A source file is not located under the configured source root.
+    #[error("source path not under root: {}", .0.display())]
+    SourceNotUnderRoot(PathBuf),
+
+    /// The user declined the in-place confirmation prompt.
+    #[error("in-place modification cancelled by user")]
+    CancelledByUser,
+}
 use std::sync::{
     Arc,
     atomic::{AtomicBool, AtomicUsize, Ordering},
@@ -219,7 +237,7 @@ impl Pipeline {
             rayon::ThreadPoolBuilder::new()
                 .num_threads(workers)
                 .build()
-                .map_err(|error| Error::Pipeline(error.to_string()))?
+                .map_err(PipelineError::from)?
                 .install(|| {
                     mappings
                         .par_iter()
@@ -245,10 +263,13 @@ impl Pipeline {
     fn emit_outcome_events(&self, outcome: &FileOutcome, completed: usize, total: usize) {
         match outcome {
             FileOutcome::Patched {
-                source, identity, ..
+                source,
+                destination,
+                identity,
             } => {
                 self.emit(Event::FilePatched {
                     path: source.clone(),
+                    destination: destination.clone(),
                     identity: identity.clone(),
                 });
             }
@@ -279,6 +300,18 @@ impl Pipeline {
         }
 
         self.emit(Event::Progress { completed, total });
+    }
+
+    /// Copy a file unchanged to its destination (skipped/already-current
+    /// mirroring, so the output folder stays a complete copy of the inputs).
+    /// No-op in dry-run mode or when the destination is the source itself.
+    fn copy_unchanged(&self, src: &Path, dst: &Path, data: &[u8]) -> Result<()> {
+        if self.dry_run || src == dst {
+            return Ok(());
+        }
+        atomic_write(dst, data)?;
+        preserve_permissions(src, dst)?;
+        Ok(())
     }
 
     fn process_one(&self, src: &Path, dst: &Path) -> FileOutcome {
@@ -318,29 +351,36 @@ impl Pipeline {
         let parsed = match read_student_identity(&data) {
             Ok(parsed) => parsed,
             Err(error) => {
-                if !self.dry_run && src != dst {
-                    if let Err(error) = atomic_write(dst, &data) {
-                        return FileOutcome::Failed {
-                            source: src.to_path_buf(),
-                            error: error.to_string(),
-                        };
-                    }
-                    if let Err(error) = preserve_permissions(src, dst) {
-                        return FileOutcome::Failed {
-                            source: src.to_path_buf(),
-                            error: error.to_string(),
-                        };
-                    }
+                // Mirror the file unchanged into the output so the output
+                // folder stays a complete copy of the inputs; the source
+                // itself is never touched.
+                if let Err(copy_error) = self.copy_unchanged(src, dst, &data) {
+                    return FileOutcome::Failed {
+                        source: src.to_path_buf(),
+                        error: copy_error.to_string(),
+                    };
                 }
+                let reason = match &error {
+                    crate::format::ParseError::AnchorNotFound => SkipReason::AnchorNotFound,
+                    _ => SkipReason::Other(format!("not patched: {error}")),
+                };
                 return FileOutcome::Skipped {
                     source: src.to_path_buf(),
-                    reason: SkipReason::Other(format!("not patched: {error}")),
+                    reason,
                 };
             }
         };
 
         let new_raw = self.new_identity.to_string();
         if parsed.raw == new_raw {
+            // Already current: mirror unchanged like the skipped path above,
+            // so a fresh output directory still receives a complete copy.
+            if let Err(copy_error) = self.copy_unchanged(src, dst, &data) {
+                return FileOutcome::Failed {
+                    source: src.to_path_buf(),
+                    error: copy_error.to_string(),
+                };
+            }
             return FileOutcome::AlreadyCurrent {
                 source: src.to_path_buf(),
                 destination: dst.to_path_buf(),
@@ -367,26 +407,30 @@ impl Pipeline {
         if !self.dry_run {
             // In-place mode: create backup before writing
             if self.in_place.enabled && src == dst {
-                let backup_path = match self.create_backup(src) {
-                    Ok(p) => p,
-                    Err(error) => {
-                        return FileOutcome::Failed {
-                            source: src.to_path_buf(),
-                            error: error.to_string(),
-                        };
-                    }
-                };
-                if let Err(error) = atomic_write(dst, &patched) {
-                    // Try to restore from backup on failure
-                    let _ = fs::rename(&backup_path, src);
+                if let Err(error) = self.create_backup(src) {
                     return FileOutcome::Failed {
                         source: src.to_path_buf(),
                         error: error.to_string(),
                     };
                 }
-                // Backup successful, remove it (or keep it based on preference)
-                // For safety, we keep the backup
+                // The original is untouched if this fails (atomic_write only
+                // replaces the destination after a complete temp write), and
+                // the backup is kept for safety, so no restore step is needed.
+                if let Err(error) = atomic_write(dst, &patched) {
+                    return FileOutcome::Failed {
+                        source: src.to_path_buf(),
+                        error: error.to_string(),
+                    };
+                }
             } else {
+                // Writing to the input path without in-place mode would
+                // overwrite the original with no backup. Refuse instead.
+                if src == dst {
+                    return FileOutcome::Failed {
+                        source: src.to_path_buf(),
+                        error: "output path is the input file; use --in-place to modify it".into(),
+                    };
+                }
                 if let Err(error) = atomic_write(dst, &patched) {
                     return FileOutcome::Failed {
                         source: src.to_path_buf(),
@@ -430,7 +474,7 @@ impl Pipeline {
         for src in files {
             // Compute relative path from source root
             let rel = src.strip_prefix(source_root).map_err(|_| {
-                Error::Pipeline(format!("source path not under root: {}", src.display()))
+                Error::Pipeline(PipelineError::SourceNotUnderRoot(src.to_path_buf()))
             })?;
 
             let dst = self.out_dir.join(rel);
@@ -451,15 +495,17 @@ impl Pipeline {
         let mut input = String::new();
         io::stdin().read_line(&mut input)?;
         if !input.trim().eq_ignore_ascii_case("y") {
-            return Err(Error::Pipeline(
-                "in-place modification cancelled by user".into(),
-            ));
+            return Err(Error::Pipeline(PipelineError::CancelledByUser));
         }
         Ok(())
     }
 }
 
-fn default_workers() -> usize {
+/// Default worker count for parallel processing: four times the
+/// available parallelism, clamped to `1..=32`. Shared by the pipeline,
+/// the app layer, and the CLI's `--jobs` default.
+#[must_use]
+pub fn default_workers() -> usize {
     (std::thread::available_parallelism()
         .map_or(1, usize::from)
         .saturating_mul(4))
@@ -479,7 +525,6 @@ impl Pipeline {
             .as_secs();
 
         let stem = src.file_stem().and_then(|s| s.to_str()).unwrap_or("backup");
-        let backup_name = format!("{}.{}.bak", stem, timestamp);
 
         let backup_dir = self
             .in_place
@@ -487,14 +532,34 @@ impl Pipeline {
             .clone()
             .unwrap_or_else(|| src.parent().unwrap_or_else(|| Path::new(".")).to_path_buf());
 
-        let backup_path = backup_dir.join(backup_name);
-
         // Ensure backup directory exists
-        if let Some(parent) = backup_path.parent() {
-            fs::create_dir_all(parent)?;
-        }
+        fs::create_dir_all(&backup_dir)?;
 
-        // Copy file to backup location
+        // Claim a fresh name with create_new so that two inputs sharing a stem
+        // (in different folders) or running within the same second never
+        // overwrite each other's backups.
+        let mut attempt: u32 = 0;
+        let backup_path = loop {
+            let name = if attempt == 0 {
+                format!("{stem}.{timestamp}.bak")
+            } else {
+                format!("{stem}.{timestamp}-{attempt}.bak")
+            };
+            let candidate = backup_dir.join(name);
+            match fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .open(&candidate)
+            {
+                Ok(_) => break candidate,
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                    attempt += 1;
+                }
+                Err(error) => return Err(error.into()),
+            }
+        };
+
+        // Copy the original over the reserved placeholder.
         fs::copy(src, &backup_path)?;
 
         Ok(backup_path)
@@ -505,31 +570,15 @@ impl Pipeline {
 mod tests {
     use super::*;
     use crate::identity::StudentIdentity;
-    use crate::source::Source;
+    use crate::source::{FolderConfig, Source};
+    use crate::test_support::logic_file;
     use std::fs;
     use tempfile::tempdir;
-
-    fn make_logic_file(dir: &Path, name: &str, roll: &str) -> PathBuf {
-        use crate::format::anchor::ANCHOR_PREFIX;
-        use crate::format::tags::{TC_NULL, TC_STRING};
-        use crate::mutf8::encode;
-        let raw = format!("{} {}", name, roll);
-        let payload = encode(&raw);
-        let mut data = Vec::with_capacity(ANCHOR_PREFIX.len() + 6 + 3 + payload.len());
-        data.extend_from_slice(ANCHOR_PREFIX);
-        data.extend_from_slice(&[TC_NULL; 6]);
-        data.push(TC_STRING);
-        data.extend_from_slice(&(payload.len() as u16).to_be_bytes());
-        data.extend_from_slice(&payload);
-        let file = dir.join(format!("{}_{}.logic", name, roll));
-        fs::write(&file, &data).unwrap();
-        file
-    }
 
     #[test]
     fn pipeline_processes_single_file() {
         let dir = tempdir().unwrap();
-        make_logic_file(dir.path(), "Old", "BT24CS001");
+        logic_file(dir.path(), "Old", "BT24CS001");
         let out = tempdir().unwrap();
 
         let source = Source::folder(dir.path());
@@ -545,7 +594,7 @@ mod tests {
     #[test]
     fn pipeline_skips_non_logic_files() {
         let dir = tempdir().unwrap();
-        make_logic_file(dir.path(), "Old", "BT24CS001");
+        logic_file(dir.path(), "Old", "BT24CS001");
         fs::write(dir.path().join("readme.txt"), b"ignore").unwrap();
         let out = tempdir().unwrap();
 
@@ -562,7 +611,7 @@ mod tests {
     fn pipeline_skips_files_that_already_have_the_requested_identity() {
         let input = tempdir().unwrap();
         let output = tempdir().unwrap();
-        make_logic_file(input.path(), "New", "BT24CS999");
+        logic_file(input.path(), "New", "BT24CS999");
 
         let pipeline = Pipeline::new(
             Source::folder(input.path()),
@@ -580,7 +629,7 @@ mod tests {
     fn pipeline_honors_preexisting_cancellation() {
         let input = tempdir().unwrap();
         let output = tempdir().unwrap();
-        make_logic_file(input.path(), "Old", "BT24CS001");
+        logic_file(input.path(), "Old", "BT24CS001");
 
         let cancel = CancelToken::default();
         cancel.cancel();
@@ -606,8 +655,8 @@ mod tests {
         let input = tempdir().unwrap();
         let output = tempdir().unwrap();
         // Files are sorted lexicographically: "New_*" comes before "Old_*"
-        make_logic_file(input.path(), "Old", "BT24CS001");
-        make_logic_file(input.path(), "New", "BT24CS999");
+        logic_file(input.path(), "Old", "BT24CS001");
+        logic_file(input.path(), "New", "BT24CS999");
 
         let pipeline = Pipeline::new(
             Source::folder(input.path()),
@@ -628,9 +677,9 @@ mod tests {
 
         let input = tempdir().unwrap();
         let output = tempdir().unwrap();
-        make_logic_file(input.path(), "One", "BT24CS001");
-        make_logic_file(input.path(), "Two", "BT24CS002");
-        make_logic_file(input.path(), "Three", "BT24CS003");
+        logic_file(input.path(), "One", "BT24CS001");
+        logic_file(input.path(), "Two", "BT24CS002");
+        logic_file(input.path(), "Three", "BT24CS003");
 
         let progress_steps = Arc::new(Mutex::new(Vec::new()));
         let progress_clone = Arc::clone(&progress_steps);
@@ -655,5 +704,130 @@ mod tests {
         let mut steps = progress_steps.lock().unwrap().clone();
         steps.sort_unstable();
         assert_eq!(steps, vec![(1, 3), (2, 3), (3, 3)]);
+    }
+
+    #[test]
+    fn already_current_file_is_copied_to_output_unchanged() {
+        let input = tempdir().unwrap();
+        let output = tempdir().unwrap();
+        let src = logic_file(input.path(), "Same", "BT24CS001");
+
+        let pipeline = Pipeline::new(
+            Source::folder(input.path()),
+            output.path().to_path_buf(),
+            StudentIdentity::new("Same".into(), "BT24CS001".into()),
+        );
+        let outcomes = pipeline.run_with_outcomes().unwrap();
+
+        assert_eq!(outcomes.len(), 1);
+        assert!(matches!(outcomes[0], FileOutcome::AlreadyCurrent { .. },));
+        let dst = output.path().join(src.file_name().unwrap());
+        assert_eq!(std::fs::read(&dst).unwrap(), std::fs::read(&src).unwrap());
+    }
+
+    #[test]
+    fn anchor_missing_file_is_copied_unchanged_and_skipped() {
+        let input = tempdir().unwrap();
+        let output = tempdir().unwrap();
+        let src = input.path().join("mystery.logic");
+        std::fs::write(&src, b"not a real logic file").unwrap();
+
+        let pipeline = Pipeline::new(
+            Source::folder(input.path()),
+            output.path().to_path_buf(),
+            StudentIdentity::new("New".into(), "BT24CS999".into()),
+        );
+        let outcomes = pipeline.run_with_outcomes().unwrap();
+
+        assert_eq!(outcomes.len(), 1);
+        assert!(matches!(
+            &outcomes[0],
+            FileOutcome::Skipped {
+                reason: SkipReason::AnchorNotFound,
+                ..
+            }
+        ));
+        let dst = output.path().join("mystery.logic");
+        assert_eq!(
+            std::fs::read(&dst).unwrap(),
+            b"not a real logic file".to_vec()
+        );
+    }
+
+    #[test]
+    fn backups_for_same_named_files_do_not_clobber_each_other() {
+        let input = tempdir().unwrap();
+        let backups = tempdir().unwrap();
+        // Two inputs with identical file names in different folders: their
+        // backup names share stem+timestamp second, forcing the collision
+        // path that must claim distinct names.
+        let a_dir = input.path().join("a");
+        let b_dir = input.path().join("b");
+        fs::create_dir_all(&a_dir).unwrap();
+        fs::create_dir_all(&b_dir).unwrap();
+        let a = logic_file(&a_dir, "Report", "R1");
+        let b = logic_file(&b_dir, "Report", "R1");
+        let a_bytes = fs::read(&a).unwrap();
+        let b_bytes = fs::read(&b).unwrap();
+
+        let pipeline = Pipeline::new(
+            Source::folder_with_config(
+                input.path(),
+                FolderConfig {
+                    recursive: true,
+                    follow_symlinks: false,
+                },
+            ),
+            input.path().to_path_buf(),
+            StudentIdentity::new("New".into(), "BT24CS999".into()),
+        )
+        .with_in_place(true, Some(backups.path().to_path_buf()), true);
+        let outcomes = pipeline.run_with_outcomes().unwrap();
+        assert_eq!(outcomes.len(), 2);
+        assert!(
+            outcomes
+                .iter()
+                .all(|o| matches!(o, FileOutcome::Patched { .. }))
+        );
+
+        let mut backup_contents: Vec<Vec<u8>> = backups
+            .path()
+            .read_dir()
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .map(|e| fs::read(e.path()).unwrap())
+            .collect();
+        backup_contents.sort();
+        let mut expected = vec![a_bytes, b_bytes];
+        expected.sort();
+        assert_eq!(backup_contents, expected);
+    }
+
+    #[test]
+    fn output_equal_to_input_without_in_place_is_refused() {
+        let dir = tempdir().unwrap();
+        let src = logic_file(dir.path(), "Old", "BT24CS001");
+        let original = fs::read(&src).unwrap();
+
+        // Output directory is the input directory itself and the file maps
+        // onto itself: without in-place mode this must fail, not overwrite.
+        let pipeline = Pipeline::new(
+            Source::folder(dir.path()),
+            dir.path().to_path_buf(),
+            StudentIdentity::new("New".into(), "BT24CS999".into()),
+        );
+        let outcomes = pipeline.run_with_outcomes().unwrap();
+
+        assert_eq!(outcomes.len(), 1);
+        match &outcomes[0] {
+            FileOutcome::Failed { error, .. } => {
+                assert!(
+                    error.contains("--in-place"),
+                    "unexpected failure message: {error}"
+                );
+            }
+            other => panic!("expected Failed outcome, got {other:?}"),
+        }
+        assert_eq!(fs::read(&src).unwrap(), original);
     }
 }

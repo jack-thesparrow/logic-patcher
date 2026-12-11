@@ -1,89 +1,13 @@
+# cargo-deny policy (enforced in CI by .github/workflows/audit.yml).
+#
+# Philosophy: permissive licenses only, no copyleft, crates.io and local
+# path dependencies only. Duplicate crate versions are warnings, not
+# failures — the GUI stack legitimately pulls several.
+
 [advisories]
-# Path to the database to use for checking advisories. If not specified, the
-# embedded database will be used.
-# db-path = ""
-
-# Path to a directory containing one or more databases to use for checking
-# advisories. If not specified, the embedded database will be used.
-# db-url = "https://github.com/RustSec/advisory-db.git"
-
-# The git reference to use when fetching the advisory database from the
-# advisory-db-url. Can be a branch, tag, or commit.
-# db-ref = "main"
-
-# Ignore advisories with these IDs. Can be used to suppress false positives.
-# ignore = []
-
-# Ignore advisories for these crates. Can be used to suppress false positives
-# for crates you don't control.
-# ignore-crates = []
-
-# If true, advisory checks will not fail the build, but will still be reported.
-# warn-only = false
-
-# If true, advisories with the "informational" severity will be ignored.
-# ignore-informational = false
-
-# If true, advisories with the "unsound" severity will be ignored.
-# ignore-unsound = false
-
-# The minimum severity level to report. Can be "info", "warning", or "error".
-# severity = "warning"
+yanked = "deny"
 
 [licenses]
-# Allow licenses. If not specified, all licenses are allowed.
-# allow = ["MIT", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "ISC", "Unicode-DFS-2016", "Zlib"]
-
-# Deny licenses. If not specified, no licenses are denied.
-# deny = []
-
-# If true, license checks will not fail the build, but will still be reported.
-# warn-only = false
-
-# If true, crates with no license information will be treated as having an
-# unknown license, which will cause the check to fail unless "allow" includes
-# "unknown".
-# require-license = false
-
-# If true, crates with licenses that are not in the SPDX list will be treated
-# as having an unknown license.
-# allow-unknown = false
-
-[checks]
-# Path to the config file to use for the `checks` command.
-# config = "deny.toml"
-
-[advisories.criteria]
-# The criteria to use for matching advisories. Can be "all", "patched",
-# "unpatched", or "none".
-# vulnerability = "unpatched"
-
-# The severity level to match. Can be "critical", "high", "medium", "low",
-# "none", or "unknown".
-# severity = "medium"
-
-# The minimum CVSS score to match. Can be a number between 0 and 10.
-# cvss = 0.0
-
-# The date after which advisories must have been published to match.
-# published-after = ""
-
-# The date before which advisories must have been published to match.
-# published-before = ""
-
-[advisories.ignored]
-# A list of advisory IDs to ignore. Can be used to suppress false positives.
-# Example:
-# ignore = ["RUSTSEC-2020-0071"]
-
-[advisories.ignored-crates]
-# A list of crate names to ignore advisories for. Can be used to suppress
-# false positives for crates you don't control.
-# ignore = ["example-crate"]
-
-[licenses.allow]
-# A list of license identifiers to allow. If not specified, all licenses are
-# allowed.
 allow = [
     "MIT",
     "Apache-2.0",
@@ -91,80 +15,20 @@ allow = [
     "BSD-3-Clause",
     "ISC",
     "Unicode-DFS-2016",
+    "Unicode-3.0",
     "Zlib",
-    "Apache-2.0 WITH LLVM-exception",
     "MPL-2.0",
+    "BSL-1.0",
+    "CC0-1.0",
+    "Unlicense",
+    "Apache-2.0 WITH LLVM-exception",
+    "NCSA",
+    "CDLA-Permissive-2.0",
 ]
-
-[licenses.deny]
-# A list of license identifiers to deny. If not specified, no licenses are
-# denied.
-deny = [
-    "GPL-3.0-only",
-    "GPL-3.0-or-later",
-    "LGPL-3.0-only",
-    "LGPL-3.0-or-later",
-    "AGPL-3.0-only",
-    "AGPL-3.0-or-later",
-]
-
-[licenses.ignored-crates]
-# A list of crate names to ignore license checks for.
-# ignore = []
-
-[licenses.unlicensed-crates]
-# A list of crate names that are allowed to have no license.
-# allow = []
 
 [bans]
-# Deny specific crates or versions.
-deny = {}
-
-# Allow specific crates or versions that would otherwise be denied.
-# allow = []
-
-# If true, multiple versions of the same crate will be denied.
-# multiple-versions = false
-
-# If true, multiple versions of the same crate will be allowed.
-# multiple-versions = true
-
-# If true, the `bans` section will be skipped.
-# skip = false
-
-# If true, the `bans` section will not fail the build, but will still be
-# reported.
-# warn-only = false
-
-[bans.multiple-versions]
-# If true, multiple versions of the same crate will be denied.
-# deny = false
-
-# A list of crate names that are allowed to have multiple versions.
-# allow = []
-
-[checks]
-# The list of checks to run. If not specified, all checks are run.
-# checks = ["advisories", "bans", "licenses", "sources"]
-
-# If true, the checks will not fail the build, but will still be reported.
-# warn-only = false
+multiple-versions = "warn"
 
 [sources]
-# If true, crates from crates.io will be allowed.
-# allow-crates-io = true
-
-# If true, crates from git repositories will be allowed.
-# allow-git = true
-
-# If true, crates from local paths will be allowed.
-# allow-path = true
-
-# If true, crates from the `cargo:registry` protocol will be allowed.
-# allow-registry = true
-
-# If true, crates from the `cargo:git` protocol will be allowed.
-# allow-git = true
-
-# A list of crate names to ignore source checks for.
-# ignore = []
+unknown-registry = "deny"
+unknown-git = "deny"

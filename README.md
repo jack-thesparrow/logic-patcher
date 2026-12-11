@@ -49,12 +49,16 @@ originals are not modified.
 - `inspect` and `verify` subcommands for reading identities back out of a
   file, with `--json` for machine-readable output.
 - `extract` writes the bundled template `.logic` files to a directory,
-  already patched with your identity.
+  already patched with your identity. It refuses to use a directory that
+  already has contents unless you pass `--force`, which replaces them.
 - `--dry-run` to preview, `--in-place` (with `.bak` backups) to modify
   files where they stand, and `--preserve-structure` to mirror the input
   folder tree in the output.
 - Atomic writes: output is written to a temporary file and renamed into
   place, so a crash mid-write cannot corrupt a half-patched file.
+- Files whose identity can't be recognized are copied to the output
+  unchanged and reported as skipped, so the output folder always mirrors
+  the input tree exactly.
 - A GUI with the same engine: drag-and-drop, live progress, and light or
   dark theme following your system.
 - Shell completions and a man page can be generated from the binary
@@ -78,7 +82,8 @@ Vulkan, fontconfig); the `.deb` declares them for you.
 
 ### From source
 
-Building requires Rust 1.95 or newer (the workspace MSRV). On Linux, the
+Building requires Rust 1.95 or newer (the workspace MSRV). Supported
+platforms are Linux and Windows; macOS is not supported. On Linux, the
 GUI additionally needs its system libraries installed first, e.g. on
 Debian/Ubuntu:
 
@@ -94,6 +99,12 @@ cargo build --release --workspace
 cargo install --path crates/logic-patcher-cli
 cargo install --path crates/logic-patcher-gui
 ```
+
+The GUI's hidden Pirate Mode chiptune plays through the native OS audio
+API (ALSA on Linux, WinMM on Windows) behind the default-on
+`pirate-audio` Cargo feature. Build with `--no-default-features` for a
+GUI with no audio FFI (the pixel art and pirate status text still ship,
+silently).
 
 ## Usage
 
@@ -128,6 +139,11 @@ logic-patcher extract --interactive
 
 Run `logic-patcher --help` for all flags. Notable ones: `--dry-run`,
 `--in-place`, `--json`, `--quiet`, and `--color <auto|always|never>`.
+
+`--post-hook <CMD>` runs a shell command (`sh -c` on Unix, `cmd /C` on
+Windows) after patching, with the JSON summary on its stdin. It executes
+with your privileges and your shell environment, so only configure it in
+config files you trust.
 
 ### GUI
 

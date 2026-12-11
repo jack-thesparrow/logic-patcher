@@ -103,25 +103,11 @@ pub fn extract_identity(data: &[u8]) -> Result<StudentIdentity, ParseError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::format::anchor::ANCHOR_PREFIX;
-    use crate::format::tags::{TC_NULL, TC_STRING};
-    use crate::mutf8::encode;
-
-    fn make_logic(name: &str, roll: &str) -> Vec<u8> {
-        let raw = format!("{} {}", name, roll);
-        let payload = encode(&raw);
-        let mut data = Vec::with_capacity(ANCHOR_PREFIX.len() + 6 + 3 + payload.len());
-        data.extend_from_slice(ANCHOR_PREFIX);
-        data.extend_from_slice(&[TC_NULL; 6]);
-        data.push(TC_STRING);
-        data.extend_from_slice(&(payload.len() as u16).to_be_bytes());
-        data.extend_from_slice(&payload);
-        data
-    }
+    use crate::test_support::logic_bytes;
 
     #[test]
     fn extract_identity_from_valid_file() {
-        let data = make_logic("Kaia", "BT24CS010");
+        let data = logic_bytes("Kaia BT24CS010");
         let identity = extract_identity(&data).unwrap();
         assert_eq!(identity.name, "Kaia");
         assert_eq!(identity.roll, "BT24CS010");

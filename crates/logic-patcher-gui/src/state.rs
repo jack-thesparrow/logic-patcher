@@ -97,8 +97,31 @@ pub struct PatcherState {
     pub changed: usize,
     pub logs: Vec<LogEntry>,
     pub status_text: String,
+    pub status_kind: StatusKind,
     pub cancel: Option<CancelToken>,
     pub update_status: UpdateStatus,
+}
+
+/// Semantic kind behind `status_text`.
+///
+/// The text is for display; presenters (e.g. Pirate Mode) must match on
+/// this kind, never on the wording of the text. The pair is only ever
+/// mutated through `set_status`, so the two cannot drift apart.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StatusKind {
+    Ready,
+    Running,
+    Done,
+    Verified,
+    Error,
+    /// User input is missing or invalid (no files, empty name/roll).
+    InvalidInput,
+    /// The selected file is not a `.logic` file.
+    InvalidFile,
+    Cancelled,
+    /// Informational text with no stronger meaning (update notices,
+    /// "inspected …", "log copied …").
+    Info,
 }
 
 impl Default for PatcherState {
@@ -121,6 +144,7 @@ impl Default for PatcherState {
             changed: 0,
             logs: Vec::new(),
             status_text: "Ready".into(),
+            status_kind: StatusKind::Ready,
             cancel: None,
             update_status: UpdateStatus::Idle,
         }
@@ -273,14 +297,21 @@ impl PatcherState {
         self.changed = 0;
         self.logs.clear();
         self.last_output_dir = Some(out_dir);
-        self.status_text = "Processing…".into();
+        self.set_status(StatusKind::Running, "Processing…");
         self.cancel = Some(cancel);
     }
 
+    /// Set the status text and its kind together (the only mutation path).
+    pub fn set_status(&mut self, kind: StatusKind, text: impl Into<String>) {
+        self.status_kind = kind;
+        self.status_text = text.into();
+    }
+
     /// Request cancellation of the active run, if any.
-    pub fn request_cancel(&self) {
+    pub fn request_cancel(&mut self) {
         if let Some(cancel) = &self.cancel {
             cancel.cancel();
+            self.set_status(StatusKind::Cancelled, "Cancelled by user");
         }
     }
 
@@ -335,12 +366,18 @@ impl PatcherState {
                         kind: LogKind::Info,
                         text: format!("Output        : {}", out.display()),
                     });
-                    self.status_text = format!(
-                        "Done — {changed} file(s) patched  ·  Output: {}",
-                        out.display()
+                    self.set_status(
+                        StatusKind::Done,
+                        format!(
+                            "Done — {changed} file(s) patched  ·  Output: {}",
+                            out.display()
+                        ),
                     );
                 } else {
-                    self.status_text = format!("Done — {changed} file(s) patched");
+                    self.set_status(
+                        StatusKind::Done,
+                        format!("Done — {changed} file(s) patched"),
+                    );
                 }
             }
             Event::FileStarted { .. } | Event::BytesProgress { .. } | _ => {}
@@ -358,7 +395,7 @@ impl PatcherState {
                 kind: LogKind::Error,
                 text: "ERROR: expected a file with the exact lowercase .logic extension".into(),
             });
-            self.status_text = "Inspect failed: not a .logic file".into();
+            self.set_status(StatusKind::InvalidFile, "Inspect failed: not a .logic file");
             return;
         }
         match read_binary(path).and_then(|data| Ok(read_student_identity(&data)?)) {
@@ -379,14 +416,14 @@ impl PatcherState {
                     kind: LogKind::Info,
                     text: format!("     MUTF-8 bytes   : {}", parsed.payload_len),
                 });
-                self.status_text = format!("Inspected: {}", parsed.raw);
+                self.set_status(StatusKind::Info, format!("Inspected: {}", parsed.raw));
             }
             Err(err) => {
                 self.logs.push(LogEntry {
                     kind: LogKind::Error,
                     text: format!("ERROR: {err}"),
                 });
-                self.status_text = format!("Inspect failed: {err}");
+                self.set_status(StatusKind::Error, format!("Inspect failed: {err}"));
             }
         }
     }
@@ -400,7 +437,10 @@ impl PatcherState {
                 kind: LogKind::Error,
                 text: "ERROR: enter Full Name and Roll Number before verifying.".into(),
             });
-            self.status_text = "Verify requires Full Name and Roll Number.".into();
+            self.set_status(
+                StatusKind::InvalidInput,
+                "Verify requires Full Name and Roll Number.",
+            );
             return;
         }
         if !is_logic_file(path) {
@@ -408,7 +448,7 @@ impl PatcherState {
                 kind: LogKind::Error,
                 text: "ERROR: expected a file with the exact lowercase .logic extension".into(),
             });
-            self.status_text = "Verify failed: not a .logic file".into();
+            self.set_status(StatusKind::InvalidFile, "Verify failed: not a .logic file");
             return;
         }
 
@@ -418,7 +458,7 @@ impl PatcherState {
                 kind: LogKind::Error,
                 text: format!("ERROR: {err}"),
             });
-            self.status_text = format!("Verify failed: {err}");
+            self.set_status(StatusKind::Error, format!("Verify failed: {err}"));
             return;
         }
 
@@ -434,7 +474,10 @@ impl PatcherState {
                         kind: LogKind::Ok,
                         text: format!("[OK] Verified: {}", parsed.raw),
                     });
-                    self.status_text = format!("Verified: {}", path.display());
+                    self.set_status(
+                        StatusKind::Verified,
+                        format!("Verified: {}", path.display()),
+                    );
                 } else {
                     self.logs.push(LogEntry {
                         kind: LogKind::Error,
@@ -443,7 +486,7 @@ impl PatcherState {
                             expected_raw, parsed.raw
                         ),
                     });
-                    self.status_text = "Verify failed: identity mismatch".into();
+                    self.set_status(StatusKind::Error, "Verify failed: identity mismatch");
                 }
             }
             Err(err) => {
@@ -451,7 +494,7 @@ impl PatcherState {
                     kind: LogKind::Error,
                     text: format!("ERROR: {err}"),
                 });
-                self.status_text = format!("Verify failed: {err}");
+                self.set_status(StatusKind::Error, format!("Verify failed: {err}"));
             }
         }
     }
@@ -556,6 +599,7 @@ mod tests {
 
         state.apply_event(&Event::FilePatched {
             path: PathBuf::from("a.logic"),
+            destination: PathBuf::from("/tmp/replaced_output/a.logic"),
             identity: StudentIdentity::new("A".into(), "1".into()),
         });
         state.apply_event(&Event::Progress {
@@ -571,6 +615,7 @@ mod tests {
         assert!(!state.running);
         assert_eq!(state.logs[1].kind, LogKind::Ok);
         assert!(state.status_text.contains("Done"));
+        assert_eq!(state.status_kind, StatusKind::Done);
     }
 
     #[test]
@@ -582,6 +627,7 @@ mod tests {
         let mut state = PatcherState::default();
         state.inspect_file(&txt);
         assert!(state.status_text.contains("not a .logic file"));
+        assert_eq!(state.status_kind, StatusKind::InvalidFile);
 
         state.name = "Rahul".into();
         state.roll = "BT24CS001".into();

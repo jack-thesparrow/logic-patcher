@@ -5,7 +5,17 @@
 //! and audio only ever starts from an explicit unlock action there or
 //! via the hidden shortcut.
 
+// The only unsafe code in the GUI crate: dlopen'd OS audio FFI (ALSA on
+// Linux, WinMM on Windows) with SAFETY notes at each block. Scoped to
+// this module and to the default-on `pirate-audio` feature; the rest of
+// the crate inherits the workspace `deny`. With the feature off this
+// module is pure safe rendering code and the audio entry points are
+// no-ops.
+#![allow(unsafe_code)]
+
+use crate::state::StatusKind;
 use gpui::{Div, ParentElement, Rgba, Styled, div, px, rgb};
+#[cfg(feature = "pirate-audio")]
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
@@ -47,7 +57,12 @@ pub const FORBIDDEN_WARNING: &str =
 pub const FORBIDDEN_OUTCOME: &str =
     "BLESS YE. NOTHING WAS PATCHED. THE CURSE REMAINS. (IT WAS JUST MORE BUGS.)";
 
-pub const VERSION_TREASURE: &str = "TREASURE FOUND: VERSION 2.0.0 — PRICELESS, LIKE ALL GOOD BUGS.";
+pub fn version_treasure() -> String {
+    format!(
+        "TREASURE FOUND: VERSION {} — PRICELESS, LIKE ALL GOOD BUGS.",
+        env!("CARGO_PKG_VERSION")
+    )
+}
 
 /// Small time-seeded LCG picker; `nonce` is caller-owned mutable state so
 /// repeated clicks vary even within the same nanosecond.
@@ -65,34 +80,23 @@ pub fn pick_index(len: usize, nonce: &mut u64) -> usize {
     ((*nonce ^ t) % len as u64) as usize
 }
 
-/// Map an existing status string to its Pirate Mode presentation variant.
-/// Pure presentation-layer string matching on text the app already
-/// produces — no state or backend changes.
-pub fn status_message(current: &str, running: bool) -> String {
+/// Map a status to its Pirate Mode presentation variant by matching on
+/// the typed `StatusKind` — never on the status wording, so rewording a
+/// status string cannot silently change Pirate Mode behaviour.
+/// `current` is passed through untouched for kinds with no pirate line.
+pub fn status_message(kind: StatusKind, current: &str, running: bool) -> String {
     if running {
         return "Scrubbing the decks... patching the cargo...".into();
     }
-    let lower = current.to_lowercase();
-    if lower.contains("cancel") {
-        "Abandon ship! Operation aborted!".into()
-    } else if lower.contains("requires")
-        || lower.contains("add at least")
-        || lower.contains("no file")
-        || lower.contains("select")
-    {
-        "The captain cannot sail without a map!".into()
-    } else if lower.contains("not a .logic") || lower.contains("invalid") {
-        "This be no treasure map, matey!".into()
-    } else if lower.contains("error") || lower.contains("failed") {
-        "Blimey! The Kraken ate the input file!".into()
-    } else if lower.starts_with("done") || lower.contains("patched") {
-        "Arrr! The treasure has been patched!".into()
-    } else if lower.contains("verified") {
-        "Arrr! The treasure be genuine!".into()
-    } else if current == "Ready" {
-        "Ready to plunder, Captain!".into()
-    } else {
-        current.to_string()
+    match kind {
+        StatusKind::Cancelled => "Abandon ship! Operation aborted!".into(),
+        StatusKind::InvalidInput => "The captain cannot sail without a map!".into(),
+        StatusKind::InvalidFile => "This be no treasure map, matey!".into(),
+        StatusKind::Error => "Blimey! The Kraken ate the input file!".into(),
+        StatusKind::Done => "Arrr! The treasure has been patched!".into(),
+        StatusKind::Verified => "Arrr! The treasure be genuine!".into(),
+        StatusKind::Ready => "Ready to plunder, Captain!".into(),
+        StatusKind::Running | StatusKind::Info => current.to_string(),
     }
 }
 
@@ -210,40 +214,50 @@ pub const PARROT_B: &[&str] = &[
 ];
 
 // ---------------------------------------------------------------------------
-// Chiptune playback. Original synthesized loop + intro flourish, generated
-// offline (see scripts/gen_pirate_theme.py). Plug-and-play: PCM is streamed
-// by a writer thread straight into the OS audio API loaded at runtime via
-// dlopen (ALSA on Linux, WinMM waveOut on Windows) — no system packages, no
-// dev headers, no external player binaries required. If neither native API
-// is available it falls back to piping raw PCM into an installed player
-// (paplay / pw-play / aplay / ffplay). Volume is applied in software so it
-// tracks slider drags smoothly. Playback is a singleton; stopping signals
-// the writer thread, which tears its device down on the way out.
+// Chiptune playback (feature `pirate-audio`, on by default). Original
+// synthesized loop + intro flourish, generated offline (see
+// scripts/gen_pirate_theme.py). PCM is streamed by a writer thread
+// straight into the OS audio API loaded at runtime via dlopen (ALSA on
+// Linux, WinMM waveOut on Windows) — no system packages, no dev headers,
+// and no external player binaries: nothing is ever spawned. On platforms
+// with neither native API the theme is silent. Volume is applied in
+// software so it tracks slider drags smoothly. Playback is a singleton;
+// stopping signals the writer thread, which tears its device down on the
+// way out.
 // ---------------------------------------------------------------------------
 
+#[cfg(feature = "pirate-audio")]
 const INTRO_BYTES: &[u8] = include_bytes!("../assets/pirate-intro.wav");
+#[cfg(feature = "pirate-audio")]
 const THEME_BYTES: &[u8] = include_bytes!("../assets/pirate-theme.wav");
 
-use std::ffi::{CString, c_char, c_int, c_uint, c_void};
-use std::io::Write as _;
-use std::process::{Child, Command, Stdio};
+#[cfg(all(feature = "pirate-audio", any(target_os = "linux", windows)))]
+use std::ffi::c_void;
+#[cfg(all(feature = "pirate-audio", target_os = "linux"))]
+use std::ffi::{CString, c_char, c_int, c_uint};
+#[cfg(feature = "pirate-audio")]
 use std::sync::Arc;
 
+#[cfg(feature = "pirate-audio")]
 static VOLUME_X255: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(204);
 
+#[cfg(feature = "pirate-audio")]
 struct Player {
     stop: Arc<AtomicBool>,
     writer: Option<std::thread::JoinHandle<()>>,
 }
 
+#[cfg(feature = "pirate-audio")]
 static PLAYER: Mutex<Option<Player>> = Mutex::new(None);
 
+#[cfg(feature = "pirate-audio")]
 fn lock_player() -> std::sync::MutexGuard<'static, Option<Player>> {
     PLAYER.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 /// Extract (sample_rate, PCM data) from our canonical 44-byte-header WAVs by
 /// walking chunks to the `data` chunk.
+#[cfg(feature = "pirate-audio")]
 fn wav_pcm(bytes: &[u8]) -> (u32, &[u8]) {
     let mut rate = 22050u32;
     let mut pos = 12usize;
@@ -273,80 +287,16 @@ fn wav_pcm(bytes: &[u8]) -> (u32, &[u8]) {
     (rate, &[])
 }
 
-fn exe_on_path(name: &str) -> bool {
-    let Some(path) = std::env::var_os("PATH") else {
-        return false;
-    };
-    std::env::split_paths(&path).any(|dir| {
-        let p = dir.join(name);
-        #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt as _;
-            p.metadata()
-                .map(|m| m.is_file() && m.permissions().mode() & 0o111 != 0)
-                .unwrap_or(false)
-        }
-        #[cfg(not(unix))]
-        {
-            p.is_file()
-        }
-    })
-}
-
-/// (program, template args with `{rate}` placeholder) for raw S16LE mono
-/// PCM on stdin, in preference order.
-fn find_player(rate: u32) -> Option<(String, Vec<String>)> {
-    let r = rate.to_string();
-    let candidates: [(&str, Vec<&str>); 4] = [
-        (
-            "paplay",
-            vec!["--raw", "--channels=1", "--rate={rate}", "--format=s16le"],
-        ),
-        (
-            "pw-play",
-            vec!["--rate={rate}", "--channels=1", "--format=s16", "-"],
-        ),
-        (
-            "aplay",
-            vec!["-q", "-r", "{rate}", "-f", "S16_LE", "-c", "1", "-"],
-        ),
-        (
-            "ffplay",
-            vec![
-                "-nodisp",
-                "-autoexit",
-                "-loglevel",
-                "quiet",
-                "-f",
-                "s16le",
-                "-ar",
-                "{rate}",
-                "-ac",
-                "1",
-                "-i",
-                "-",
-            ],
-        ),
-    ];
-    for (prog, args) in candidates {
-        if exe_on_path(prog) {
-            return Some((
-                prog.to_string(),
-                args.iter().map(|a| a.replace("{rate}", &r)).collect(),
-            ));
-        }
-    }
-    None
-}
-
 /// A realtime-paced PCM sink. Implementations are created and used inside
 /// the writer thread only. `write_pcm` blocks until `samples` are accepted
 /// by the device (or the device errors / `stop` is raised).
+#[cfg(feature = "pirate-audio")]
 trait PcmDevice {
     fn write_pcm(&mut self, samples: &[i16], stop: &AtomicBool) -> bool;
 }
 
 /// Stream WAV PCM bytes to a device, software-scaling by the live volume.
+#[cfg(feature = "pirate-audio")]
 fn stream_scaled(dev: &mut dyn PcmDevice, pcm: &[u8], stop: &AtomicBool) -> bool {
     for chunk in pcm.chunks(8192) {
         if stop.load(Ordering::Relaxed) {
@@ -369,6 +319,7 @@ fn stream_scaled(dev: &mut dyn PcmDevice, pcm: &[u8], stop: &AtomicBool) -> bool
     true
 }
 
+#[cfg(all(feature = "pirate-audio", windows))]
 fn scaled_bytes(samples: &[i16]) -> Vec<u8> {
     let mut out = Vec::with_capacity(samples.len() * 2);
     for s in samples {
@@ -379,7 +330,7 @@ fn scaled_bytes(samples: &[i16]) -> Vec<u8> {
 
 // --- ALSA (Linux): dlopen libasound.so.2, no headers or -dev package needed.
 
-#[cfg(target_os = "linux")]
+#[cfg(all(feature = "pirate-audio", target_os = "linux"))]
 struct AlsaDevice {
     lib: libloading::Library,
     pcm: *mut c_void,
@@ -389,7 +340,7 @@ struct AlsaDevice {
     close_fn: unsafe extern "C" fn(*mut c_void) -> c_int,
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(all(feature = "pirate-audio", target_os = "linux"))]
 impl AlsaDevice {
     fn open(rate: u32) -> Option<Self> {
         type Pcm = *mut c_void;
@@ -458,7 +409,7 @@ impl AlsaDevice {
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(all(feature = "pirate-audio", target_os = "linux"))]
 impl PcmDevice for AlsaDevice {
     fn write_pcm(&mut self, samples: &[i16], stop: &AtomicBool) -> bool {
         let mut done = 0usize;
@@ -485,7 +436,7 @@ impl PcmDevice for AlsaDevice {
     }
 }
 
-#[cfg(target_os = "linux")]
+#[cfg(all(feature = "pirate-audio", target_os = "linux"))]
 impl Drop for AlsaDevice {
     fn drop(&mut self) {
         unsafe {
@@ -498,7 +449,7 @@ impl Drop for AlsaDevice {
 
 // --- WinMM waveOut (Windows): dlopen winmm.dll, still shipped since Win95.
 
-#[cfg(windows)]
+#[cfg(all(feature = "pirate-audio", windows))]
 #[repr(C)]
 struct WaveFormatEx {
     w_format_tag: u16,
@@ -510,7 +461,7 @@ struct WaveFormatEx {
     cb_size: u16,
 }
 
-#[cfg(windows)]
+#[cfg(all(feature = "pirate-audio", windows))]
 #[repr(C)]
 struct WaveHdr {
     lp_data: *mut u8,
@@ -523,7 +474,7 @@ struct WaveHdr {
     reserved: usize,
 }
 
-#[cfg(windows)]
+#[cfg(all(feature = "pirate-audio", windows))]
 struct WaveOutBuffer {
     header: WaveHdr,
     data: Vec<u8>,
@@ -531,11 +482,11 @@ struct WaveOutBuffer {
     in_use: bool,
 }
 
-#[cfg(windows)]
+#[cfg(all(feature = "pirate-audio", windows))]
 struct WaveOutDevice {
     lib: libloading::Library,
     hout: *mut c_void,
-    buffers: Vec<Box<WaveOutBuffer>>,
+    buffers: Vec<WaveOutBuffer>,
     next: usize,
     prepare_hdr: unsafe extern "C" fn(*mut c_void, *mut WaveHdr, u32) -> u32,
     unprepare_hdr: unsafe extern "C" fn(*mut c_void, *mut WaveHdr, u32) -> u32,
@@ -544,12 +495,12 @@ struct WaveOutDevice {
     close_fn: unsafe extern "C" fn(*mut c_void) -> u32,
 }
 
-#[cfg(windows)]
+#[cfg(all(feature = "pirate-audio", windows))]
 const WHDR_DONE: u32 = 0x0000_0001;
-#[cfg(windows)]
+#[cfg(all(feature = "pirate-audio", windows))]
 const WAVE_FORMAT_PCM: u16 = 0x0001;
 
-#[cfg(windows)]
+#[cfg(all(feature = "pirate-audio", windows))]
 impl WaveOutDevice {
     fn open(rate: u32) -> Option<Self> {
         let lib = unsafe { libloading::Library::new("winmm.dll") }.ok()?;
@@ -596,22 +547,20 @@ impl WaveOutDevice {
             return None;
         }
         let buffers = (0..8)
-            .map(|_| {
-                Box::new(WaveOutBuffer {
-                    header: WaveHdr {
-                        lp_data: std::ptr::null_mut(),
-                        dw_buffer_length: 0,
-                        dw_bytes_recorded: 0,
-                        dw_user: 0,
-                        dw_flags: 0,
-                        dw_loops: 0,
-                        lp_next: std::ptr::null_mut(),
-                        reserved: 0,
-                    },
-                    data: vec![0u8; 4096],
-                    prepared: false,
-                    in_use: false,
-                })
+            .map(|_| WaveOutBuffer {
+                header: WaveHdr {
+                    lp_data: std::ptr::null_mut(),
+                    dw_buffer_length: 0,
+                    dw_bytes_recorded: 0,
+                    dw_user: 0,
+                    dw_flags: 0,
+                    dw_loops: 0,
+                    lp_next: std::ptr::null_mut(),
+                    reserved: 0,
+                },
+                data: vec![0u8; 4096],
+                prepared: false,
+                in_use: false,
             })
             .collect();
         Some(Self {
@@ -628,7 +577,7 @@ impl WaveOutDevice {
     }
 }
 
-#[cfg(windows)]
+#[cfg(all(feature = "pirate-audio", windows))]
 impl PcmDevice for WaveOutDevice {
     fn write_pcm(&mut self, samples: &[i16], stop: &AtomicBool) -> bool {
         let bytes = scaled_bytes(samples);
@@ -639,8 +588,7 @@ impl PcmDevice for WaveOutDevice {
                     return false;
                 }
                 let mut found = None;
-                for i in 0..self.buffers.len() {
-                    let buf = &self.buffers[i];
+                for (i, buf) in self.buffers.iter().enumerate() {
                     if !buf.in_use || buf.header.dw_flags & WHDR_DONE != 0 {
                         found = Some(i);
                         break;
@@ -695,7 +643,7 @@ impl PcmDevice for WaveOutDevice {
     }
 }
 
-#[cfg(windows)]
+#[cfg(all(feature = "pirate-audio", windows))]
 impl Drop for WaveOutDevice {
     fn drop(&mut self) {
         unsafe {
@@ -715,43 +663,11 @@ impl Drop for WaveOutDevice {
     }
 }
 
-// --- Fallback: pipe raw PCM into an installed player binary, if any.
-
-struct SubprocessDevice {
-    child: Child,
-    stdin: std::process::ChildStdin,
-}
-
-impl SubprocessDevice {
-    fn open(rate: u32) -> Option<Self> {
-        let (prog, args) = find_player(rate)?;
-        let mut child = Command::new(&prog)
-            .args(&args)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn()
-            .ok()?;
-        let stdin = child.stdin.take()?;
-        Some(Self { child, stdin })
-    }
-}
-
-impl PcmDevice for SubprocessDevice {
-    fn write_pcm(&mut self, samples: &[i16], _stop: &AtomicBool) -> bool {
-        self.stdin.write_all(&scaled_bytes(samples)).is_ok()
-    }
-}
-
-impl Drop for SubprocessDevice {
-    fn drop(&mut self) {
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
-}
-
-/// Native OS audio first (plug-and-play on stock Windows/Linux), installed
-/// player binaries as a last resort. Called inside the writer thread.
+/// The native OS audio device (ALSA on Linux, WinMM on Windows), loaded
+/// at runtime via dlopen. No external player binaries are ever spawned,
+/// and platforms with neither API get silence. Called inside the writer
+/// thread.
+#[cfg(feature = "pirate-audio")]
 fn open_device(rate: u32) -> Option<Box<dyn PcmDevice>> {
     #[cfg(target_os = "linux")]
     if let Some(dev) = AlsaDevice::open(rate) {
@@ -761,12 +677,16 @@ fn open_device(rate: u32) -> Option<Box<dyn PcmDevice>> {
     if let Some(dev) = WaveOutDevice::open(rate) {
         return Some(Box::new(dev));
     }
-    SubprocessDevice::open(rate).map(|dev| Box::new(dev) as Box<dyn PcmDevice>)
+    #[cfg(not(any(target_os = "linux", windows)))]
+    let _ = rate;
+    None
 }
 
 /// Start the intro flourish into the looping theme at `volume` (0..=1).
 /// No-op while already playing (or while the writer is still running);
-/// silent no-op when no audio path is available at all.
+/// silent no-op when no audio path is available at all, and a plain
+/// no-op when the `pirate-audio` feature is disabled.
+#[cfg(feature = "pirate-audio")]
 pub fn play_theme(volume: f32) {
     let mut guard = lock_player();
     if let Some(player) = guard.as_mut() {
@@ -810,11 +730,13 @@ pub fn play_theme(volume: f32) {
     *guard = Some(Player { stop, writer });
 }
 
+#[cfg(feature = "pirate-audio")]
 pub fn set_volume(volume: f32) {
     VOLUME_X255.store((volume.clamp(0.0, 1.0) * 255.0) as u32, Ordering::Relaxed);
 }
 
 /// Stop playback and join the writer thread (device teardown happens there).
+#[cfg(feature = "pirate-audio")]
 pub fn stop_theme() {
     let mut guard = lock_player();
     if let Some(mut player) = guard.take() {
@@ -825,6 +747,17 @@ pub fn stop_theme() {
     }
 }
 
+/// Audio entry points with the `pirate-audio` feature disabled: Pirate
+/// Mode still renders its pixel art and status text, just silently.
+#[cfg(not(feature = "pirate-audio"))]
+pub fn play_theme(_volume: f32) {}
+
+#[cfg(not(feature = "pirate-audio"))]
+pub fn set_volume(_volume: f32) {}
+
+#[cfg(not(feature = "pirate-audio"))]
+pub fn stop_theme() {}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -832,41 +765,57 @@ mod tests {
     #[test]
     fn status_mapping_covers_the_table() {
         assert_eq!(
-            status_message("Processing…", true),
+            status_message(StatusKind::Running, "Processing…", true),
             "Scrubbing the decks... patching the cargo..."
         );
         assert_eq!(
-            status_message("Done — 3 file(s) patched", false),
+            status_message(StatusKind::Done, "Done — 3 file(s) patched", false),
             "Arrr! The treasure has been patched!"
         );
         assert_eq!(
-            status_message("Error: add at least one file", false),
+            status_message(
+                StatusKind::InvalidInput,
+                "Error: add at least one file",
+                false
+            ),
             "The captain cannot sail without a map!"
         );
         assert_eq!(
-            status_message("Inspect failed: not a .logic file", false),
+            status_message(
+                StatusKind::InvalidFile,
+                "Inspect failed: not a .logic file",
+                false
+            ),
             "This be no treasure map, matey!"
         );
         assert_eq!(
-            status_message("Verify failed: something broke", false),
+            status_message(StatusKind::Error, "Verify failed: something broke", false),
             "Blimey! The Kraken ate the input file!"
         );
         assert_eq!(
-            status_message("Cancelled by user", false),
+            status_message(StatusKind::Cancelled, "Cancelled by user", false),
             "Abandon ship! Operation aborted!"
         );
-        assert_eq!(status_message("Ready", false), "Ready to plunder, Captain!");
-        // Unrelated text passes through untouched.
         assert_eq!(
-            status_message("Inspected: whatever", false),
+            status_message(StatusKind::Verified, "Verified: a.logic", false),
+            "Arrr! The treasure be genuine!"
+        );
+        assert_eq!(
+            status_message(StatusKind::Ready, "Ready", false),
+            "Ready to plunder, Captain!"
+        );
+        // Info text passes through untouched.
+        assert_eq!(
+            status_message(StatusKind::Info, "Inspected: whatever", false),
             "Inspected: whatever"
         );
     }
 
     #[test]
     fn audio_controls_do_not_panic() {
-        // Exercises the spawn/write/kill lifecycle when a player exists;
-        // a silent no-op when none does. Must never panic or hang.
+        // Exercises the writer-thread lifecycle when a native audio
+        // device is available; a silent no-op otherwise (including with
+        // the pirate-audio feature disabled). Must never panic or hang.
         play_theme(0.5);
         set_volume(0.3);
         std::thread::sleep(std::time::Duration::from_millis(150));

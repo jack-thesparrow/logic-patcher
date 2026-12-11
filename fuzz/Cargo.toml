@@ -1,0 +1,21 @@
+[package]
+name = "logic-patcher-fuzz"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+logic-patcher-core = { path = "../crates/logic-patcher-core" }
+
+[[bin]]
+name = "read_identity"
+path = "fuzz_targets/read_identity.rs"
+test = false
+doc = false
+
+[profile.release]
+debug = 1

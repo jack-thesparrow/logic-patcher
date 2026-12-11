@@ -8,6 +8,19 @@ use std::path::{Path, PathBuf};
 use std::result::Result as StdResult;
 use walkdir::WalkDir;
 
+/// Errors from source discovery.
+#[derive(Debug, thiserror::Error)]
+#[non_exhaustive]
+pub enum SourceError {
+    /// The configured folder does not exist.
+    #[error("folder not found: {}", .0.display())]
+    FolderNotFound(PathBuf),
+
+    /// The configured source path exists but is not a directory.
+    #[error("not a directory: {}", .0.display())]
+    NotADirectory(PathBuf),
+}
+
 /// Return whether `path` has the only supported extension: lowercase `.logic`.
 pub fn is_logic_file(path: &Path) -> bool {
     path.extension()
@@ -82,16 +95,10 @@ impl Source {
         match self {
             Source::Folder { root, config } => {
                 if !root.exists() {
-                    return Err(Error::Source(format!(
-                        "folder not found: {}",
-                        root.display()
-                    )));
+                    return Err(Error::Source(SourceError::FolderNotFound(root.clone())));
                 }
                 if !root.is_dir() {
-                    return Err(Error::Source(format!(
-                        "not a directory: {}",
-                        root.display()
-                    )));
+                    return Err(Error::Source(SourceError::NotADirectory(root.clone())));
                 }
 
                 let walker = if config.recursive {

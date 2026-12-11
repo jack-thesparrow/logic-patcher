@@ -72,9 +72,9 @@ impl ThemeColors {
                 text_muted: rgb(0x636b78),
                 accent: rgb(0x2563eb),
                 accent_text: rgb(0xffffff),
-                ok: rgb(0x16a34a),
-                danger: rgb(0xdc2626),
-                log_header: rgb(0x0284c7),
+                ok: rgb(0x15803d),
+                danger: rgb(0xb91c1c),
+                log_header: rgb(0x0369a1),
             },
             AccentTheme::Purple => Self {
                 window_bg: rgb(0xf5f3f8),
@@ -87,8 +87,8 @@ impl ThemeColors {
                 text_muted: rgb(0x675f78),
                 accent: rgb(0x7c3aed),
                 accent_text: rgb(0xffffff),
-                ok: rgb(0x16a34a),
-                danger: rgb(0xdc2626),
+                ok: rgb(0x15803d),
+                danger: rgb(0xb91c1c),
                 log_header: rgb(0x7c3aed),
             },
             AccentTheme::Green => Self {
@@ -100,11 +100,11 @@ impl ThemeColors {
                 border: rgb(0xcfe0d6),
                 text: rgb(0x19211d),
                 text_muted: rgb(0x5b6b62),
-                accent: rgb(0x059669),
+                accent: rgb(0x047857),
                 accent_text: rgb(0xffffff),
-                ok: rgb(0x059669),
-                danger: rgb(0xdc2626),
-                log_header: rgb(0x0d9488),
+                ok: rgb(0x047857),
+                danger: rgb(0xb91c1c),
+                log_header: rgb(0x0f766e),
             },
         }
     }
@@ -120,10 +120,10 @@ impl ThemeColors {
                 border: rgb(0x393c42),
                 text: rgb(0xeaecef),
                 text_muted: rgb(0x8e95a2),
-                accent: rgb(0x4a90d9),
+                accent: rgb(0x3573b8),
                 accent_text: rgb(0xffffff),
                 ok: rgb(0x2ecc71),
-                danger: rgb(0xe74c3c),
+                danger: rgb(0xef6a5a),
                 log_header: rgb(0x5dade2),
             },
             AccentTheme::Purple => Self {
@@ -135,10 +135,10 @@ impl ThemeColors {
                 border: rgb(0x3e394d),
                 text: rgb(0xedeaf5),
                 text_muted: rgb(0x9890ab),
-                accent: rgb(0x9d7bf7),
+                accent: rgb(0x7c5cd6),
                 accent_text: rgb(0xffffff),
                 ok: rgb(0x2ecc71),
-                danger: rgb(0xe74c3c),
+                danger: rgb(0xef6a5a),
                 log_header: rgb(0xb79eff),
             },
             AccentTheme::Green => Self {
@@ -153,7 +153,7 @@ impl ThemeColors {
                 accent: rgb(0x2ec28a),
                 accent_text: rgb(0x0c1a14),
                 ok: rgb(0x2ecc71),
-                danger: rgb(0xe74c3c),
+                danger: rgb(0xef6a5a),
                 log_header: rgb(0x4dd4a6),
             },
         }
@@ -166,6 +166,59 @@ impl ThemeColors {
             LogKind::Skipped => self.text_muted,
             LogKind::Error => self.danger,
             LogKind::Header => self.log_header,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// WCAG 2.x relative luminance of an sRGB color.
+    fn luminance(c: Rgba) -> f32 {
+        fn linear(v: f32) -> f32 {
+            if v <= 0.04045 {
+                v / 12.92
+            } else {
+                ((v + 0.055) / 1.055).powf(2.4)
+            }
+        }
+        0.2126 * linear(c.red) + 0.7152 * linear(c.green) + 0.0722 * linear(c.blue)
+    }
+
+    fn contrast(a: Rgba, b: Rgba) -> f32 {
+        let (hi, lo) = {
+            let (x, y) = (luminance(a), luminance(b));
+            if x >= y { (x, y) } else { (y, x) }
+        };
+        (hi + 0.05) / (lo + 0.05)
+    }
+
+    /// Every palette's text-bearing colors must meet WCAG AA against the
+    /// backgrounds they are drawn on (AAA for primary text). Tokens are
+    /// the single source of truth, so this guards all screens at once.
+    #[test]
+    fn text_colors_meet_wcag_aa_on_their_backgrounds() {
+        for accent in AccentTheme::ALL {
+            for t in [ThemeColors::light(accent), ThemeColors::dark(accent)] {
+                for (name, fg, bg, min) in [
+                    ("text/window_bg", t.text, t.window_bg, 7.0),
+                    ("text/surface", t.text, t.surface, 7.0),
+                    ("text/well", t.text, t.well, 7.0),
+                    ("text_muted/window_bg", t.text_muted, t.window_bg, 4.5),
+                    ("text_muted/surface", t.text_muted, t.surface, 4.5),
+                    ("ok/window_bg", t.ok, t.window_bg, 4.5),
+                    ("danger/window_bg", t.danger, t.window_bg, 4.5),
+                    ("log_header/window_bg", t.log_header, t.window_bg, 4.5),
+                    ("accent_text/accent", t.accent_text, t.accent, 4.5),
+                ] {
+                    let ratio = contrast(fg, bg);
+                    assert!(
+                        ratio >= min,
+                        "{accent:?} {name}: contrast {ratio:.2} < {min}"
+                    );
+                }
+            }
         }
     }
 }

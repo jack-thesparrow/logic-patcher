@@ -9,9 +9,11 @@ homepage.workspace = true
 description = "Core library for patching .logic Java-serialized student identity files"
 
 [lints.rust]
+unsafe_code = "deny"
 missing_docs = "warn"
-# One justified unsafe block (MoveFileExW in fsio); see its SAFETY comment.
-unsafe_code = "allow"
+# The one justified unsafe block (MoveFileExW) is scoped with an
+# inner attribute in fsio.rs; the crate otherwise inherits the
+# workspace unsafe_code = "deny".
 
 [dependencies]
 thiserror = "2"
@@ -21,7 +23,6 @@ walkdir = "2"
 tempfile = "3"
 include_dir = "0.7"
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.59", features = ["Win32_Storage_FileSystem", "Win32_Foundation"] }

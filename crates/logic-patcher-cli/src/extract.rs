@@ -10,6 +10,8 @@ pub struct ExtractConfigCli {
     pub name: String,
     pub roll: String,
     pub dry_run: bool,
+    /// Replace the output directory if it already has contents.
+    pub force: bool,
 }
 
 pub fn run_extract(config: ExtractConfigCli) -> Result<logic_patcher_core::app::ExtractResult> {
@@ -25,7 +27,7 @@ pub fn run_extract(config: ExtractConfigCli) -> Result<logic_patcher_core::app::
             preserve_structure: true,
             in_place: false,
             backup_dir: None,
-            force: false,
+            force: config.force,
         },
         cancel: logic_patcher_core::CancelToken::default(),
         on_event: Some(Box::new(|e| println!("{}", e.as_log_line()))),

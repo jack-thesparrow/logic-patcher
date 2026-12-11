@@ -3,10 +3,7 @@ use std::io::IsTerminal;
 use std::path::PathBuf;
 
 fn default_jobs() -> usize {
-    (std::thread::available_parallelism()
-        .map_or(1, usize::from)
-        .saturating_mul(4))
-    .clamp(1, 32)
+    logic_patcher_core::default_workers()
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -120,7 +117,6 @@ pub enum ExitCode {
     Error = 1,
     Usage = 2,
     NoFiles = 3,
-    NoPatched = 4,
 }
 
 impl From<ExitCode> for i32 {

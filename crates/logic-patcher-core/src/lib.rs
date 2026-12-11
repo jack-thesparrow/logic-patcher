@@ -50,6 +50,9 @@ pub mod outcome;
 pub mod pipeline;
 pub mod source;
 
+#[cfg(test)]
+mod test_support;
+
 pub use app::{
     AppError, ExtractConfig, ExtractResult, InspectConfig, InspectResult, PatchConfig,
     PatchOptions, PatchResult, PatchSource, VerifyConfig, inspect, run_extract, run_patch,
@@ -61,13 +64,13 @@ pub use format::{
     ANCHOR_PREFIX, MIN_POST_ANCHOR, PREFIX_LEN, ParseError, ParsedStudentIdentity, PatchError,
     STRICT_ANCHOR, STRICT_ANCHOR_LEN, TC_ARRAY, TC_CLASS, TC_CLASSDESC, TC_ENDBLOCKDATA, TC_ENUM,
     TC_LONGSTRING, TC_NULL, TC_OBJECT, TC_PROXYCLASSDESC, TC_REFERENCE, TC_STRING,
-    check_payload_bounds, find_anchor, find_anchor_strict, find_prefix, patch, payload_len,
-    read_student_identity, validate_tc_string,
+    check_payload_bounds, find_anchor_strict, patch, payload_len, read_student_identity,
+    validate_tc_string,
 };
-pub use fsio::{atomic_write, ensure_dir, read_binary};
+pub use fsio::{FsioError, MAX_INPUT_BYTES, atomic_write, ensure_dir, read_binary};
 pub use identity::{IdentityError, StudentIdentity, extract_identity};
 pub use mutf8::{DecodeError, MAX_UTF_LEN, byte_len, decode, encode, encode_checked};
-pub use naming::unique_destinations;
+pub use naming::{NamingError, unique_destinations};
 pub use outcome::{FileOutcome, OutcomeSummary, SkipReason};
-pub use pipeline::{CancelToken, InPlaceConfig, Pipeline, Summary};
-pub use source::{FolderConfig, Source, is_logic_file};
+pub use pipeline::{CancelToken, InPlaceConfig, Pipeline, PipelineError, Summary, default_workers};
+pub use source::{FolderConfig, Source, SourceError, is_logic_file};

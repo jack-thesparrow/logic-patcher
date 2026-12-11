@@ -3,6 +3,37 @@
 All notable changes to logic-patcher are recorded here. Dates follow the
 release tag dates.
 
+## 2.0.2 - 2026-12-11
+
+### Removed
+
+- macOS support: dropped from CI, release targets, and the GUI updater.
+  Supported platforms are now Linux and Windows.
+
+### Changed
+
+- `extract` no longer deletes a non-empty output directory. It fails with a
+  clear error unless `--force` is passed (the CLI flag was previously ignored).
+- The GUI Extract tab patches only into a fresh or empty folder, so it no
+  longer rewrites existing `.logic` files that happen to be nearby.
+- `inspect` and `verify` in the core library return data and no longer print.
+- In-place backups get unique names, so same-named files in different
+  folders, or runs within the same second, no longer overwrite each other.
+- Pirate Mode's chiptune (GUI only) no longer spawns PATH-resolved player
+  binaries as a fallback; audio plays only through the native ALSA/WinMM
+  APIs loaded at runtime. All audio FFI now sits behind the default-on
+  `pirate-audio` Cargo feature — build the GUI with `--no-default-features`
+  for a binary with no unsafe audio code and no `libloading` dependency
+  (the pixel art and pirate status text still ship).
+
+### Fixed
+
+- The strict anchor scanner checks that the tag byte is `TC_STRING`.
+- Writing to the input path without `--in-place` is refused instead of
+  overwriting the original without a backup.
+- Identity validation also runs on the background job APIs.
+- The update check has a 10-second timeout.
+
 ## 2.0.1 - 2026-12-11
 
 ### Added

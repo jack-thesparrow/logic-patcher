@@ -1,38 +1,10 @@
-# Rust
+# Rust build output. Cargo.lock is intentionally tracked: this repo ships
+# binaries, so builds and `cargo audit` should use the exact resolved versions.
 /target/
-Cargo.lock
 *.rs.bak
 
-# Rust toolchain
-# rust-toolchain
-
-# Python
-__pycache__/
-*.py[cod]
-*.pyo
-*.egg
-*.egg-info/
+# Distribution output of the release workflow
 dist/
-build/
-.eggs/
-
-# Virtual environments
-.venv/
-venv/
-env/
-
-# PyInstaller
-*.spec
-
-# Distribution / packaging
-*.whl
-*.tar.gz
-
-# Testing
-.pytest_cache/
-htmlcov/
-.coverage
-.coverage.*
 
 # IDEs
 .idea/
@@ -46,15 +18,6 @@ Thumbs.db
 # Project output
 replaced_output/
 
-# PyInstaller temp entry wrappers (created/deleted by build_exe.sh)
-_gui_entry.py
-_cli_entry.py
-
-
-# Added by cargo
-
-/target
-
 # Documentation build artifacts (docs/ holds Markdown sources only)
 docs/*.aux
 docs/*.log
@@ -62,3 +25,16 @@ docs/*.out
 docs/*.toc
 docs/*.pdf
 docs/*.synctex.gz
+
+# Fuzzing crash artifacts and locally generated corpus entries.
+# Hand-checked seed inputs under fuzz/corpus/read_identity/seed-* are tracked.
+fuzz/corpus/*
+!fuzz/corpus/read_identity/
+fuzz/corpus/read_identity/*
+!fuzz/corpus/read_identity/seed-*
+fuzz/artifacts/
+fuzz/target/
+fuzz/Cargo.lock
+
+# Local review scratch (kept untracked)
+REVIEW.md
