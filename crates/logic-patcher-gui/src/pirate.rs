@@ -57,7 +57,12 @@ pub const FORBIDDEN_WARNING: &str =
 pub const FORBIDDEN_OUTCOME: &str =
     "BLESS YE. NOTHING WAS PATCHED. THE CURSE REMAINS. (IT WAS JUST MORE BUGS.)";
 
-pub const VERSION_TREASURE: &str = "TREASURE FOUND: VERSION 2.0.0 — PRICELESS, LIKE ALL GOOD BUGS.";
+pub fn version_treasure() -> String {
+    format!(
+        "TREASURE FOUND: VERSION {} — PRICELESS, LIKE ALL GOOD BUGS.",
+        env!("CARGO_PKG_VERSION")
+    )
+}
 
 /// Small time-seeded LCG picker; `nonce` is caller-owned mutable state so
 /// repeated clicks vary even within the same nanosecond.

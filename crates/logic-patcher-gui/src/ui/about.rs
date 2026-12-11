@@ -757,7 +757,7 @@ impl AboutView {
                                                 .text_size(px(10.0))
                                                 .text_color(gold)
                                                 .text_center()
-                                                .child(crate::pirate::VERSION_TREASURE),
+                                                .child(crate::pirate::version_treasure()),
                                         ),
                                 )
                             })
