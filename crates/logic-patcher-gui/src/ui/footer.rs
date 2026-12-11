@@ -79,7 +79,7 @@ impl PatcherView {
         // Pirate Mode recolours ordinary status text at presentation time;
         // the underlying state strings are untouched.
         let status_display = if crate::pirate::is_active() {
-            crate::pirate::status_message(&self.state.status_text, running)
+            crate::pirate::status_message(self.state.status_kind, &self.state.status_text, running)
         } else {
             self.state.status_text.clone()
         };

@@ -5,7 +5,9 @@
 //! `tabs`, `log`, `footer`, `about`); this module holds the view struct,
 //! event handling, text editing, and shared helpers.
 
-pub(crate) use crate::state::{InputMode, LogEntry, LogKind, PatcherState, UpdateStatus};
+pub(crate) use crate::state::{
+    InputMode, LogEntry, LogKind, PatcherState, StatusKind, UpdateStatus,
+};
 pub(crate) use crate::theme::{AccentTheme, ThemeColors};
 pub(crate) use crate::updater;
 pub(crate) use crate::worker::{spawn_extract_job, spawn_patch_job};
@@ -601,7 +603,8 @@ impl PatcherView {
                     kind: LogKind::Error,
                     text: format!("ERROR: {msg}"),
                 });
-                self.state.status_text = format!("Error: {msg}");
+                self.state
+                    .set_status(StatusKind::InvalidInput, format!("Error: {msg}"));
                 cx.notify();
                 return;
             }
@@ -648,7 +651,10 @@ impl PatcherView {
                 kind: LogKind::Error,
                 text: "ERROR: enter Full Name and Roll Number before extracting assets.".into(),
             });
-            self.state.status_text = "Extract requires Full Name and Roll Number.".into();
+            self.state.set_status(
+                StatusKind::InvalidInput,
+                "Extract requires Full Name and Roll Number.",
+            );
             cx.notify();
             return;
         }
@@ -660,7 +666,8 @@ impl PatcherView {
                 kind: LogKind::Error,
                 text: format!("ERROR: {err}"),
             });
-            self.state.status_text = format!("Extract failed: {err}");
+            self.state
+                .set_status(StatusKind::Error, format!("Extract failed: {err}"));
             cx.notify();
             return;
         }
@@ -834,7 +841,8 @@ impl PatcherView {
             return;
         }
         self.state.update_status = UpdateStatus::Checking;
-        self.state.status_text = "Checking for updates…".into();
+        self.state
+            .set_status(StatusKind::Info, "Checking for updates…");
         cx.notify();
 
         let current_version = env!("CARGO_PKG_VERSION").to_string();
@@ -844,14 +852,17 @@ impl PatcherView {
                 .spawn(async move { updater::check_for_updates(&current_version) })
                 .await;
             let _ = this.update(cx, |view, cx| {
-                view.state.status_text = match &status {
-                    UpdateStatus::UpToDate => "You're up to date.".into(),
+                let (kind, text) = match &status {
+                    UpdateStatus::UpToDate => (StatusKind::Info, "You're up to date.".to_owned()),
                     UpdateStatus::Available { version, .. } => {
-                        format!("Update available: {version}")
+                        (StatusKind::Info, format!("Update available: {version}"))
                     }
-                    UpdateStatus::Failed(_) => "Update check failed.".into(),
-                    _ => "Ready".into(),
+                    UpdateStatus::Failed(_) => {
+                        (StatusKind::Error, "Update check failed.".to_owned())
+                    }
+                    _ => (StatusKind::Ready, "Ready".to_owned()),
                 };
+                view.state.set_status(kind, text);
                 view.state.update_status = status;
                 cx.notify();
             });

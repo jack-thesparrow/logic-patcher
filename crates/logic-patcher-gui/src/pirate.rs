@@ -13,6 +13,7 @@
 // no-ops.
 #![allow(unsafe_code)]
 
+use crate::state::StatusKind;
 use gpui::{Div, ParentElement, Rgba, Styled, div, px, rgb};
 #[cfg(feature = "pirate-audio")]
 use std::sync::Mutex;
@@ -74,34 +75,23 @@ pub fn pick_index(len: usize, nonce: &mut u64) -> usize {
     ((*nonce ^ t) % len as u64) as usize
 }
 
-/// Map an existing status string to its Pirate Mode presentation variant.
-/// Pure presentation-layer string matching on text the app already
-/// produces — no state or backend changes.
-pub fn status_message(current: &str, running: bool) -> String {
+/// Map a status to its Pirate Mode presentation variant by matching on
+/// the typed `StatusKind` — never on the status wording, so rewording a
+/// status string cannot silently change Pirate Mode behaviour.
+/// `current` is passed through untouched for kinds with no pirate line.
+pub fn status_message(kind: StatusKind, current: &str, running: bool) -> String {
     if running {
         return "Scrubbing the decks... patching the cargo...".into();
     }
-    let lower = current.to_lowercase();
-    if lower.contains("cancel") {
-        "Abandon ship! Operation aborted!".into()
-    } else if lower.contains("requires")
-        || lower.contains("add at least")
-        || lower.contains("no file")
-        || lower.contains("select")
-    {
-        "The captain cannot sail without a map!".into()
-    } else if lower.contains("not a .logic") || lower.contains("invalid") {
-        "This be no treasure map, matey!".into()
-    } else if lower.contains("error") || lower.contains("failed") {
-        "Blimey! The Kraken ate the input file!".into()
-    } else if lower.starts_with("done") || lower.contains("patched") {
-        "Arrr! The treasure has been patched!".into()
-    } else if lower.contains("verified") {
-        "Arrr! The treasure be genuine!".into()
-    } else if current == "Ready" {
-        "Ready to plunder, Captain!".into()
-    } else {
-        current.to_string()
+    match kind {
+        StatusKind::Cancelled => "Abandon ship! Operation aborted!".into(),
+        StatusKind::InvalidInput => "The captain cannot sail without a map!".into(),
+        StatusKind::InvalidFile => "This be no treasure map, matey!".into(),
+        StatusKind::Error => "Blimey! The Kraken ate the input file!".into(),
+        StatusKind::Done => "Arrr! The treasure has been patched!".into(),
+        StatusKind::Verified => "Arrr! The treasure be genuine!".into(),
+        StatusKind::Ready => "Ready to plunder, Captain!".into(),
+        StatusKind::Running | StatusKind::Info => current.to_string(),
     }
 }
 
@@ -773,33 +763,48 @@ mod tests {
     #[test]
     fn status_mapping_covers_the_table() {
         assert_eq!(
-            status_message("Processing…", true),
+            status_message(StatusKind::Running, "Processing…", true),
             "Scrubbing the decks... patching the cargo..."
         );
         assert_eq!(
-            status_message("Done — 3 file(s) patched", false),
+            status_message(StatusKind::Done, "Done — 3 file(s) patched", false),
             "Arrr! The treasure has been patched!"
         );
         assert_eq!(
-            status_message("Error: add at least one file", false),
+            status_message(
+                StatusKind::InvalidInput,
+                "Error: add at least one file",
+                false
+            ),
             "The captain cannot sail without a map!"
         );
         assert_eq!(
-            status_message("Inspect failed: not a .logic file", false),
+            status_message(
+                StatusKind::InvalidFile,
+                "Inspect failed: not a .logic file",
+                false
+            ),
             "This be no treasure map, matey!"
         );
         assert_eq!(
-            status_message("Verify failed: something broke", false),
+            status_message(StatusKind::Error, "Verify failed: something broke", false),
             "Blimey! The Kraken ate the input file!"
         );
         assert_eq!(
-            status_message("Cancelled by user", false),
+            status_message(StatusKind::Cancelled, "Cancelled by user", false),
             "Abandon ship! Operation aborted!"
         );
-        assert_eq!(status_message("Ready", false), "Ready to plunder, Captain!");
-        // Unrelated text passes through untouched.
         assert_eq!(
-            status_message("Inspected: whatever", false),
+            status_message(StatusKind::Verified, "Verified: a.logic", false),
+            "Arrr! The treasure be genuine!"
+        );
+        assert_eq!(
+            status_message(StatusKind::Ready, "Ready", false),
+            "Ready to plunder, Captain!"
+        );
+        // Info text passes through untouched.
+        assert_eq!(
+            status_message(StatusKind::Info, "Inspected: whatever", false),
             "Inspected: whatever"
         );
     }

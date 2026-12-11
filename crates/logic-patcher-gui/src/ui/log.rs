@@ -82,7 +82,8 @@ impl PatcherView {
                             .on_click(cx.listener(|this, _, _, cx| {
                                 let text = this.state.logs_plain_text();
                                 cx.write_to_clipboard(ClipboardItem::new_string(text));
-                                this.state.status_text = "Log copied to clipboard.".into();
+                                this.state
+                                    .set_status(StatusKind::Info, "Log copied to clipboard.");
                                 cx.notify();
                             }))
                             .child("Copy"),
