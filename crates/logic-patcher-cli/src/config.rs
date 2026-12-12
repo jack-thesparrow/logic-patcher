@@ -20,8 +20,8 @@ pub enum ConfigError {
     Parse {
         /// Config file path.
         path: PathBuf,
-        /// Underlying TOML error.
-        source: toml::de::Error,
+        /// Underlying TOML error (boxed: `toml::de::Error` is large).
+        source: Box<toml::de::Error>,
     },
 }
 
@@ -110,7 +110,7 @@ pub fn load_config(path: &Path) -> Result<FileConfig, ConfigError> {
     match std::fs::read_to_string(path) {
         Ok(contents) => toml::from_str(&contents).map_err(|source| ConfigError::Parse {
             path: path.to_path_buf(),
-            source,
+            source: Box::new(source),
         }),
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(FileConfig::default()),
         Err(source) => Err(ConfigError::Read {

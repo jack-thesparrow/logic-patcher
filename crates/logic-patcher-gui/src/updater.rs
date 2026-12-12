@@ -33,7 +33,7 @@ pub fn check_for_updates(current_version: &str) -> UpdateStatus {
 }
 
 /// Why an update check failed. Display wording reproduces the previous
-/// anyhow context chains ("<context>: <source>").
+/// anyhow context chains (context message, colon, source error).
 #[derive(Debug)]
 pub(crate) enum FetchError {
     /// Querying the Releases API failed.

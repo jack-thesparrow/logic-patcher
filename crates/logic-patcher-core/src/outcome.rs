@@ -333,6 +333,52 @@ mod tests {
     }
 
     #[test]
+    fn outcome_log_lines_are_pinned_for_every_variant() {
+        let source = || PathBuf::from("/a/b.logic");
+        assert_eq!(
+            FileOutcome::Patched {
+                source: source(),
+                destination: PathBuf::from("/out/b.logic"),
+                identity: StudentIdentity::new("Test".into(), "123".into()),
+            }
+            .as_log_line(),
+            "[OK] /a/b.logic -> Test 123"
+        );
+        assert_eq!(
+            FileOutcome::Skipped {
+                source: source(),
+                reason: SkipReason::AnchorNotFound,
+            }
+            .as_log_line(),
+            "[--] /a/b.logic (anchor not found)"
+        );
+        assert_eq!(
+            FileOutcome::AlreadyCurrent {
+                source: source(),
+                destination: PathBuf::from("/out/b.logic"),
+            }
+            .as_log_line(),
+            "[==] /a/b.logic (already current)"
+        );
+        assert_eq!(
+            FileOutcome::Failed {
+                source: source(),
+                error: "oops".into(),
+            }
+            .as_log_line(),
+            "[!!] /a/b.logic (oops)"
+        );
+        assert_eq!(
+            FileOutcome::Cancelled {
+                source: source(),
+                reason: "cancelled".into(),
+            }
+            .as_log_line(),
+            "[XX] /a/b.logic (cancelled)"
+        );
+    }
+
+    #[test]
     fn skip_reason_display() {
         assert_eq!(SkipReason::AnchorNotFound.to_string(), "anchor not found");
         assert_eq!(SkipReason::SymlinkRejected.to_string(), "symlink rejected");

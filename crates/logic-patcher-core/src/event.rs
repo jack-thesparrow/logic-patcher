@@ -152,3 +152,95 @@ impl Event {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    #[test]
+    fn log_lines_are_pinned_for_every_variant() {
+        let path = || PathBuf::from("/a.logic");
+        assert_eq!(
+            Event::Started { total_files: 3 }.as_log_line(),
+            "[..] Processing 3 file(s)"
+        );
+        assert_eq!(
+            Event::FileStarted {
+                path: path(),
+                index: 2,
+                total: 3,
+            }
+            .as_log_line(),
+            "[..] (2/3) /a.logic"
+        );
+        assert_eq!(
+            Event::FilePatched {
+                path: path(),
+                destination: PathBuf::from("/out/a.logic"),
+                identity: StudentIdentity::new("Name".into(), "Roll".into()),
+            }
+            .as_log_line(),
+            "[OK] /a.logic -> Name Roll"
+        );
+        assert_eq!(
+            Event::IdentityLabels {
+                path: path(),
+                patched_labels: 2,
+                nested_labels: 1,
+            }
+            .as_log_line(),
+            "[!] /a.logic (2 identity label(s) patched, 1 nested left unchanged)"
+        );
+        assert_eq!(
+            Event::FileSkipped {
+                path: path(),
+                reason: "anchor not found".into(),
+            }
+            .as_log_line(),
+            "[--] /a.logic (anchor not found)"
+        );
+        assert_eq!(
+            Event::FileError {
+                path: path(),
+                error: "boom".into(),
+            }
+            .as_log_line(),
+            "[!!] /a.logic (boom)"
+        );
+        assert_eq!(
+            Event::Progress {
+                completed: 1,
+                total: 3,
+            }
+            .as_log_line(),
+            "[..] Progress: 1/3"
+        );
+        assert_eq!(
+            Event::BytesProgress {
+                path: path(),
+                bytes_read: 50,
+                bytes_total: 100,
+            }
+            .as_log_line(),
+            "[..] /a.logic 50% (50/100 bytes)"
+        );
+        assert_eq!(
+            Event::BytesProgress {
+                path: path(),
+                bytes_read: 0,
+                bytes_total: 0,
+            }
+            .as_log_line(),
+            "[..] /a.logic (0/0 bytes)"
+        );
+        assert_eq!(
+            Event::Finished {
+                changed: 1,
+                total: 3,
+            }
+            .as_log_line(),
+            "[..] Done. Changed: 1/3"
+        );
+    }
+}

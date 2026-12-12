@@ -170,6 +170,34 @@ mod tests {
     }
 
     #[test]
+    fn inspect_and_verify_missing_file_are_read_errors() {
+        let missing = PathBuf::from("/nonexistent/definitely-missing.logic");
+        assert!(matches!(
+            inspect(InspectConfig {
+                file: missing.clone(),
+                json: false,
+            }),
+            Err(AppError::Read { path, .. }) if path == missing
+        ));
+        assert!(matches!(
+            verify(VerifyConfig {
+                file: missing.clone(),
+                name: "Test".into(),
+                roll: "R1".into(),
+            }),
+            Err(AppError::Read { path, .. }) if path == missing
+        ));
+        // Non-.logic paths are format errors, not read errors.
+        assert!(matches!(
+            inspect(InspectConfig {
+                file: PathBuf::from("/tmp/notes.txt"),
+                json: false,
+            }),
+            Err(AppError::InvalidFormat { .. })
+        ));
+    }
+
+    #[test]
     fn verify_fails_on_mismatch() {
         let dir = tempdir().unwrap();
         let file = logic_file(dir.path(), "Test", "BT24CS001");

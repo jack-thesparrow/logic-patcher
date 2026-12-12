@@ -22,7 +22,8 @@
 //!
 //! Anything the parser does not understand (proxy class descriptors,
 //! externalizable classes without block-data framing, unknown tokens)
-//! yields [`SemanticError::Unsupported*`]; callers fall back to the anchor
+//! yields `SemanticError::UnsupportedToken` or
+//! `SemanticError::UnsupportedClass`; callers fall back to the anchor
 //! path. See `docs/FORMAT.md` for the implemented grammar.
 
 use crate::format::patch::PatchError;

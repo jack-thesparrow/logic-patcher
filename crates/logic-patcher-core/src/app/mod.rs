@@ -129,3 +129,102 @@ impl From<std::io::Error> for AppError {
         AppError::Io(e)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::format::ParseError;
+    use std::error::Error as _;
+    use std::path::PathBuf;
+
+    fn io_err() -> std::io::Error {
+        std::io::Error::other("boom")
+    }
+
+    #[test]
+    fn app_error_display_wording_is_pinned() {
+        let crate_err = crate::error::Error::Io(io_err());
+        assert_eq!(
+            AppError::Validation(crate_err).to_string(),
+            "validation error: I/O error: boom"
+        );
+        assert_eq!(
+            AppError::Pipeline(crate::error::Error::Io(io_err())).to_string(),
+            "pipeline error: I/O error: boom"
+        );
+        assert_eq!(AppError::Io(io_err()).to_string(), "I/O error: boom");
+        assert_eq!(
+            AppError::Read {
+                path: PathBuf::from("/missing.logic"),
+                source: Box::new(crate::error::Error::Io(io_err())),
+            }
+            .to_string(),
+            "I/O error: I/O error: boom"
+        );
+        assert_eq!(
+            AppError::Parse(ParseError::AnchorNotFound).to_string(),
+            "parse error: anchor sequence not found in file"
+        );
+        assert_eq!(AppError::NoAssets.to_string(), "no assets found to extract");
+        assert_eq!(
+            AppError::Mismatch {
+                path: PathBuf::from("/a.logic"),
+                expected: "x y".into(),
+                actual: "a b".into(),
+            }
+            .to_string(),
+            "identity mismatch in /a.logic: expected \"x y\", found \"a b\""
+        );
+        assert_eq!(
+            AppError::InvalidFormat {
+                path: PathBuf::from("/a.txt"),
+            }
+            .to_string(),
+            "invalid format: expected a file with the exact lowercase .logic extension: /a.txt"
+        );
+        assert_eq!(
+            AppError::OutputNotEmpty(PathBuf::from("/out")).to_string(),
+            "output directory is not empty (pass --force to replace it): /out"
+        );
+    }
+
+    #[test]
+    fn app_error_sources_and_conversions() {
+        assert!(
+            AppError::Validation(crate::error::Error::Io(io_err()))
+                .source()
+                .is_some()
+        );
+        assert!(AppError::Io(io_err()).source().is_some());
+        assert!(
+            AppError::Read {
+                path: PathBuf::new(),
+                source: Box::new(crate::error::Error::Io(io_err())),
+            }
+            .source()
+            .is_some()
+        );
+        assert!(
+            AppError::Parse(ParseError::AnchorNotFound)
+                .source()
+                .is_some()
+        );
+        assert!(AppError::NoAssets.source().is_none());
+        assert!(
+            AppError::Mismatch {
+                path: PathBuf::new(),
+                expected: String::new(),
+                actual: String::new(),
+            }
+            .source()
+            .is_none()
+        );
+
+        // Legacy mapping preserved: crate errors become Pipeline.
+        assert!(matches!(
+            AppError::from(crate::error::Error::Io(io_err())),
+            AppError::Pipeline(_)
+        ));
+        assert!(matches!(AppError::from(io_err()), AppError::Io(_)));
+    }
+}
