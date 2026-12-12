@@ -1,5 +1,93 @@
 use super::*;
 
+/// Extract-tab view marker: the tab carries no local state (the
+/// output directory lives in `PatcherState`), so this type
+/// namespaces its start handler as an associated function.
+pub(super) struct ExtractTabView;
+
+impl ExtractTabView {
+    pub(super) fn start_extract_and_patch(view: &mut PatcherView, cx: &mut Context<PatcherView>) {
+        view.menu_open = false;
+        if view.state.running {
+            return;
+        }
+        view.state.name_invalid = view.state.name.trim().is_empty();
+        view.state.roll_invalid = view.state.roll.trim().is_empty();
+        if view.state.name_invalid || view.state.roll_invalid {
+            view.state.logs.push(LogEntry {
+                kind: LogKind::Error,
+                text: "ERROR: enter Full Name and Roll Number before extracting assets.".into(),
+            });
+            view.state.set_status(
+                StatusKind::InvalidInput,
+                "Extract requires Full Name and Roll Number.",
+            );
+            cx.notify();
+            return;
+        }
+
+        let identity =
+            StudentIdentity::new(view.state.name.trim().into(), view.state.roll.trim().into());
+        if let Err(err) = identity.validate() {
+            view.state.logs.push(LogEntry {
+                kind: LogKind::Error,
+                text: format!("ERROR: {err}"),
+            });
+            view.state
+                .set_status(StatusKind::Error, format!("Extract failed: {err}"));
+            cx.notify();
+            return;
+        }
+
+        if view.state.output_dir.is_some() {
+            let target_dir = view.state.output_dir.clone().unwrap();
+            view.display_progress = 0.0;
+            let job = JobHandle::spawn_extract(
+                target_dir.clone(),
+                identity,
+                view.state.options.clone(),
+                CancelToken::default(),
+            );
+            view.state.begin_run(job.cancel_token(), target_dir.clone());
+            view.state.logs.push(LogEntry {
+                kind: LogKind::Header,
+                text: format!(
+                    "── Extracting & patching assets to {}",
+                    target_dir.display()
+                ),
+            });
+            cx.notify();
+            view.poll_job(job, cx);
+        } else {
+            cx.spawn(async move |this, cx| {
+                if let Some(fh) = rfd::AsyncFileDialog::new().pick_folder().await {
+                    let target_dir = fh.path().join("logic-patcher-assets");
+                    let _ = this.update(cx, |view, cx| {
+                        view.display_progress = 0.0;
+                        let job = JobHandle::spawn_extract(
+                            target_dir.clone(),
+                            identity,
+                            view.state.options.clone(),
+                            CancelToken::default(),
+                        );
+                        view.state.begin_run(job.cancel_token(), target_dir.clone());
+                        view.state.logs.push(LogEntry {
+                            kind: LogKind::Header,
+                            text: format!(
+                                "── Extracting & patching assets to {}",
+                                target_dir.display()
+                            ),
+                        });
+                        cx.notify();
+                        view.poll_job(job, cx);
+                    });
+                }
+            })
+            .detach();
+        }
+    }
+}
+
 impl PatcherView {
     pub(super) fn render_extract_tab(
         &self,

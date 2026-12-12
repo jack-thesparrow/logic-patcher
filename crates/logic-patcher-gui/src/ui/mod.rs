@@ -12,15 +12,15 @@ use crate::jobs::JobHandle;
 pub(crate) use crate::state::{
     InputMode, LogEntry, LogKind, PatcherState, StatusKind, UpdateStatus,
 };
-pub(crate) use crate::theme::{AccentTheme, ThemeColors};
+pub(crate) use crate::theme::{AccentTheme, ThemeColors, emoji_font, mono_font, text_input_font};
 pub(crate) use crate::updater;
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 pub(crate) use gpui::LinuxWindowBackground;
 pub(crate) use gpui::prelude::FluentBuilder;
 pub(crate) use gpui::{
     AnyWindowHandle, App, AppContext, Bounds, ClipboardItem, Context, ExternalPaths, FocusHandle,
-    Focusable, FontFallbacks, FontWeight, InteractiveElement, IntoElement, KeyDownEvent,
-    MouseButton, ParentElement, Pixels, Render, ResizeEdge, ScrollHandle, SharedString,
+    Focusable, FontWeight, InteractiveElement, IntoElement, KeyDownEvent, MouseButton,
+    ParentElement, Pixels, Render, ResizeEdge, ScrollHandle, SharedString,
     StatefulInteractiveElement, Styled, TextRun, TitlebarOptions, Window, WindowBounds,
     WindowDecorations, WindowOptions, div, px, relative, size,
 };
@@ -37,12 +37,18 @@ mod footer;
 mod identity;
 mod inspect_tab;
 mod log;
+mod patch_tab;
+mod path_list;
+mod pirate_view;
 mod tabs;
 mod text_edit;
 mod titlebar;
 mod windows;
 
 use animation::{ease_in_out_cubic, ease_out_cubic, smoothstep};
+use extract_tab::ExtractTabView;
+use inspect_tab::InspectTabView;
+use patch_tab::PatchTabView;
 use text_edit::{
     ActiveField, TextEditState, contains_emoji, display_grapheme, emoji_run_elements,
     grapheme_byte_offset, grapheme_count, is_emoji_grapheme, sanitize_paste, word_backward,
@@ -73,14 +79,13 @@ pub struct PatcherView {
     state: PatcherState,
     active_tab: ActiveTab,
     text: TextEditState,
-    inspect_target: Option<PathBuf>,
+    inspect_tab: InspectTabView,
     accent_theme: AccentTheme,
     menu_open: bool,
     menu_anim: f32,
     theme_submenu_open: bool,
-    options_open: bool,
+    patch_tab: PatchTabView,
     display_progress: f32,
-    options_anim: f32,
     tab_anim: f32,
     prev_tab: Option<ActiveTab>,
     tab_trans_start: std::time::Instant,
@@ -125,14 +130,13 @@ impl PatcherView {
             state: PatcherState::default(),
             active_tab: ActiveTab::Patch,
             text: TextEditState::default(),
-            inspect_target: None,
+            inspect_tab: InspectTabView::default(),
             accent_theme: AccentTheme::default(),
             menu_open: false,
             menu_anim: 0.0,
             theme_submenu_open: false,
-            options_open: false,
+            patch_tab: PatchTabView::default(),
             display_progress: 0.0,
-            options_anim: 0.0,
             tab_anim: 0.0,
             prev_tab: None,
             tab_trans_start: std::time::Instant::now(),
@@ -177,13 +181,17 @@ impl PatcherView {
         animating |= a;
 
         let (v, a) = animation::approach(
-            self.options_anim,
-            if self.options_open { 1.0 } else { 0.0 },
+            self.patch_tab.options_anim,
+            if self.patch_tab.options_open {
+                1.0
+            } else {
+                0.0
+            },
             13.0,
             0.004,
             dt,
         );
-        self.options_anim = v;
+        self.patch_tab.options_anim = v;
         animating |= a;
 
         let (v, a) = animation::approach(
@@ -238,8 +246,8 @@ impl PatcherView {
                 self.menu_open = false;
                 self.theme_submenu_open = false;
                 cx.notify();
-            } else if self.options_open {
-                self.options_open = false;
+            } else if self.patch_tab.options_open {
+                self.patch_tab.options_open = false;
                 cx.notify();
             }
             return;
@@ -251,7 +259,7 @@ impl PatcherView {
             match self.active_tab {
                 ActiveTab::Patch => self.start_run(cx),
                 ActiveTab::InspectVerify => self.verify_selected_or_pick(cx),
-                ActiveTab::Extract => self.start_extract_and_patch(cx),
+                ActiveTab::Extract => ExtractTabView::start_extract_and_patch(self, cx),
             }
             return;
         }
@@ -460,41 +468,6 @@ impl PatcherView {
         }
     }
 
-    fn pick_paths(&mut self, cx: &mut Context<Self>) {
-        if self.state.running {
-            return;
-        }
-        let mode = self.state.mode;
-        cx.spawn(async move |this, cx| {
-            let picked: Vec<PathBuf> = match mode {
-                InputMode::Folders => rfd::AsyncFileDialog::new()
-                    .pick_folders()
-                    .await
-                    .unwrap_or_default()
-                    .into_iter()
-                    .map(|fh| fh.path().to_path_buf())
-                    .collect(),
-                InputMode::Files => rfd::AsyncFileDialog::new()
-                    .add_filter("Logic files", &["logic"])
-                    .pick_files()
-                    .await
-                    .unwrap_or_default()
-                    .into_iter()
-                    .map(|fh| fh.path().to_path_buf())
-                    .collect(),
-            };
-            let _ = this.update(cx, |view, cx| {
-                if view.state.add_paths(picked) > 0 {
-                    cx.notify();
-                }
-            });
-        })
-        .detach();
-    }
-
-    /// Drive a [`JobHandle`] on the GPUI executor: poll every 16 ms,
-    /// apply drained events to state, stop on `Finished` (or when the
-    /// state is no longer running and nothing arrived).
     fn poll_job(&mut self, mut job: JobHandle, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             loop {
@@ -525,251 +498,6 @@ impl PatcherView {
             }
         })
         .detach();
-    }
-
-    fn start_run(&mut self, cx: &mut Context<Self>) {
-        if self.state.running {
-            return;
-        }
-        let identity = match self.state.validate_inputs() {
-            Ok(id) => id,
-            Err(msg) => {
-                self.state.logs.push(LogEntry {
-                    kind: LogKind::Error,
-                    text: format!("ERROR: {msg}"),
-                });
-                self.state
-                    .set_status(StatusKind::InvalidInput, format!("Error: {msg}"));
-                cx.notify();
-                return;
-            }
-        };
-
-        let out_dir = self.state.output_dir.clone().unwrap_or_else(|| {
-            let first = &self.state.active_paths()[0];
-            let base = if first.is_dir() {
-                first.as_path()
-            } else {
-                first.parent().unwrap_or(first.as_path())
-            };
-            if self.state.options.in_place {
-                base.to_path_buf()
-            } else {
-                base.join("replaced_output")
-            }
-        });
-
-        self.display_progress = 0.0;
-        let job = JobHandle::spawn_patch(
-            self.state.mode,
-            self.state.active_paths().to_vec(),
-            out_dir.clone(),
-            identity,
-            self.state.options.clone(),
-            CancelToken::default(),
-        );
-        self.state.begin_run(job.cancel_token(), out_dir);
-        cx.notify();
-        self.poll_job(job, cx);
-    }
-
-    fn start_extract_and_patch(&mut self, cx: &mut Context<Self>) {
-        self.menu_open = false;
-        if self.state.running {
-            return;
-        }
-        self.state.name_invalid = self.state.name.trim().is_empty();
-        self.state.roll_invalid = self.state.roll.trim().is_empty();
-        if self.state.name_invalid || self.state.roll_invalid {
-            self.state.logs.push(LogEntry {
-                kind: LogKind::Error,
-                text: "ERROR: enter Full Name and Roll Number before extracting assets.".into(),
-            });
-            self.state.set_status(
-                StatusKind::InvalidInput,
-                "Extract requires Full Name and Roll Number.",
-            );
-            cx.notify();
-            return;
-        }
-
-        let identity =
-            StudentIdentity::new(self.state.name.trim().into(), self.state.roll.trim().into());
-        if let Err(err) = identity.validate() {
-            self.state.logs.push(LogEntry {
-                kind: LogKind::Error,
-                text: format!("ERROR: {err}"),
-            });
-            self.state
-                .set_status(StatusKind::Error, format!("Extract failed: {err}"));
-            cx.notify();
-            return;
-        }
-
-        if self.state.output_dir.is_some() {
-            let target_dir = self.state.output_dir.clone().unwrap();
-            self.display_progress = 0.0;
-            let job = JobHandle::spawn_extract(
-                target_dir.clone(),
-                identity,
-                self.state.options.clone(),
-                CancelToken::default(),
-            );
-            self.state.begin_run(job.cancel_token(), target_dir.clone());
-            self.state.logs.push(LogEntry {
-                kind: LogKind::Header,
-                text: format!(
-                    "── Extracting & patching assets to {}",
-                    target_dir.display()
-                ),
-            });
-            cx.notify();
-            self.poll_job(job, cx);
-        } else {
-            cx.spawn(async move |this, cx| {
-                if let Some(fh) = rfd::AsyncFileDialog::new().pick_folder().await {
-                    let target_dir = fh.path().join("logic-patcher-assets");
-                    let _ = this.update(cx, |view, cx| {
-                        view.display_progress = 0.0;
-                        let job = JobHandle::spawn_extract(
-                            target_dir.clone(),
-                            identity,
-                            view.state.options.clone(),
-                            CancelToken::default(),
-                        );
-                        view.state.begin_run(job.cancel_token(), target_dir.clone());
-                        view.state.logs.push(LogEntry {
-                            kind: LogKind::Header,
-                            text: format!(
-                                "── Extracting & patching assets to {}",
-                                target_dir.display()
-                            ),
-                        });
-                        cx.notify();
-                        view.poll_job(job, cx);
-                    });
-                }
-            })
-            .detach();
-        }
-    }
-
-    fn pick_output_dir(&mut self, cx: &mut Context<Self>) {
-        if self.state.running {
-            return;
-        }
-        cx.spawn(async move |this, cx| {
-            if let Some(fh) = rfd::AsyncFileDialog::new().pick_folder().await {
-                let _ = this.update(cx, |view, cx| {
-                    view.state.output_dir = Some(fh.path().to_path_buf());
-                    cx.notify();
-                });
-            }
-        })
-        .detach();
-    }
-
-    fn selected_or_pick_logic_file(&self) -> Option<PathBuf> {
-        if let Some(target) = &self.inspect_target
-            && target.is_file()
-        {
-            return Some(target.clone());
-        }
-        if let Some(&idx) = self.state.selected_indices.first()
-            && let Some(path) = self.state.active_paths().get(idx)
-            && path.is_file()
-        {
-            return Some(path.clone());
-        }
-        None
-    }
-
-    fn pick_inspect_target(&mut self, cx: &mut Context<Self>) {
-        if self.state.running {
-            return;
-        }
-        cx.spawn(async move |this, cx| {
-            if let Some(fh) = rfd::AsyncFileDialog::new()
-                .add_filter("Logic files", &["logic"])
-                .pick_file()
-                .await
-            {
-                let path = fh.path().to_path_buf();
-                let _ = this.update(cx, |view, cx| {
-                    view.inspect_target = Some(path.clone());
-                    view.state.inspect_file(&path);
-                    view.log_scroll_handle.scroll_to_bottom();
-                    cx.notify();
-                });
-            }
-        })
-        .detach();
-    }
-
-    fn replace_path_at(&mut self, idx: usize, cx: &mut Context<Self>) {
-        if self.state.running || idx >= self.state.active_paths().len() {
-            return;
-        }
-        let mode = self.state.mode;
-        let old_path = self.state.active_paths()[idx].clone();
-        cx.spawn(async move |this, cx| {
-            let picked: Option<Vec<PathBuf>> = match mode {
-                InputMode::Folders => rfd::AsyncFileDialog::new()
-                    .set_directory(old_path.parent().unwrap_or(&old_path))
-                    .pick_folder()
-                    .await
-                    .map(|fh| vec![fh.path().to_path_buf()]),
-                InputMode::Files => {
-                    if old_path.is_file() {
-                        rfd::AsyncFileDialog::new()
-                            .set_directory(old_path.parent().unwrap_or(&old_path))
-                            .add_filter("Logic files", &["logic"])
-                            .pick_file()
-                            .await
-                            .map(|fh| vec![fh.path().to_path_buf()])
-                    } else {
-                        rfd::AsyncFileDialog::new()
-                            .set_directory(&old_path)
-                            .pick_folder()
-                            .await
-                            .map(|fh| vec![fh.path().to_path_buf()])
-                    }
-                }
-            };
-            if let Some(paths) = picked {
-                let _ = this.update(cx, |view, cx| {
-                    for path in paths {
-                        view.state.replace_path(idx, path);
-                    }
-                    cx.notify();
-                });
-            }
-        })
-        .detach();
-    }
-
-    fn inspect_selected_or_pick(&mut self, cx: &mut Context<Self>) {
-        self.menu_open = false;
-        if self.state.running {
-            return;
-        }
-        if let Some(path) = self.selected_or_pick_logic_file() {
-            self.state.inspect_file(&path);
-            self.log_scroll_handle.scroll_to_bottom();
-            cx.notify();
-        }
-    }
-
-    fn verify_selected_or_pick(&mut self, cx: &mut Context<Self>) {
-        self.menu_open = false;
-        if self.state.running {
-            return;
-        }
-        if let Some(path) = self.selected_or_pick_logic_file() {
-            self.state.verify_file(&path);
-            self.log_scroll_handle.scroll_to_bottom();
-            cx.notify();
-        }
     }
 
     fn check_updates(&mut self, cx: &mut Context<Self>) {
@@ -881,8 +609,8 @@ impl Render for PatcherView {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _, _, cx| {
-                    if this.options_open {
-                        this.options_open = false;
+                    if this.patch_tab.options_open {
+                        this.patch_tab.options_open = false;
                         cx.notify();
                     }
                 }),
@@ -1102,34 +830,4 @@ fn cursor_element(show: bool, theme: ThemeColors) -> gpui::Div {
     } else {
         gpui::rgba(0x00000000)
     })
-}
-
-fn mono_font(weight: FontWeight) -> gpui::Font {
-    let mut font = gpui::font("DejaVu Sans Mono");
-    font.weight = weight;
-    font
-}
-
-fn text_input_font() -> gpui::Font {
-    let mut font = gpui::font(".SystemUIFont");
-    font.fallbacks = Some(FontFallbacks::from_fonts(vec![
-        "Noto Color Emoji".to_owned(),
-        "Segoe UI Emoji".to_owned(),
-    ]));
-    font
-}
-
-/// Color-emoji font used as the *primary* family for emoji graphemes.
-///
-/// As a fallback this font loses shaping to monochrome symbol fonts that
-/// also cover pictographs (DejaVu Sans covers U+1F600..U+1F623, for
-/// example), which is what made emoji render whitewashed. Making it primary
-/// for emoji graphemes guarantees the color glyphs are picked.
-fn emoji_font() -> gpui::Font {
-    let mut font = gpui::font("Noto Color Emoji");
-    font.fallbacks = Some(FontFallbacks::from_fonts(vec![
-        "Segoe UI Emoji".to_owned(),
-        "Noto Sans Symbols 2".to_owned(),
-    ]));
-    font
 }
