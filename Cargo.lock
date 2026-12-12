@@ -3459,7 +3459,6 @@ dependencies = [
 name = "logic-patcher-cli"
 version = "2.0.2"
 dependencies = [
- "anyhow",
  "clap",
  "clap_complete",
  "clap_mangen",

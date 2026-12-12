@@ -3,9 +3,59 @@
 //! Precedence is strictly: CLI flags > Config file > Built-in defaults.
 
 use crate::args::{Args, ColorWhen};
-use anyhow::{Context, Result};
 use serde::Deserialize;
 use std::path::{Path, PathBuf};
+
+/// Config file load failures, with the path as context.
+#[derive(Debug)]
+pub enum ConfigError {
+    /// Reading the config file failed.
+    Read {
+        /// Config file path.
+        path: PathBuf,
+        /// Underlying I/O error.
+        source: std::io::Error,
+    },
+    /// Parsing the config file failed.
+    Parse {
+        /// Config file path.
+        path: PathBuf,
+        /// Underlying TOML error.
+        source: toml::de::Error,
+    },
+}
+
+impl std::fmt::Display for ConfigError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ConfigError::Read { path, source } => {
+                write!(
+                    f,
+                    "failed to read config file {}: {}",
+                    path.display(),
+                    source
+                )
+            }
+            ConfigError::Parse { path, source } => {
+                write!(
+                    f,
+                    "failed to parse config file {}: {}",
+                    path.display(),
+                    source
+                )
+            }
+        }
+    }
+}
+
+impl std::error::Error for ConfigError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            ConfigError::Read { source, .. } => Some(source),
+            ConfigError::Parse { source, .. } => Some(source),
+        }
+    }
+}
 
 /// User defaults loaded from `logic-patcher.toml`.
 #[derive(Debug, Default, Deserialize, PartialEq, Eq)]
@@ -56,14 +106,17 @@ pub fn default_config_path() -> Option<PathBuf> {
 }
 
 /// Load `FileConfig` from `path` if it exists; returns `Default` when missing.
-pub fn load_config(path: &Path) -> Result<FileConfig> {
+pub fn load_config(path: &Path) -> Result<FileConfig, ConfigError> {
     match std::fs::read_to_string(path) {
-        Ok(contents) => toml::from_str(&contents)
-            .with_context(|| format!("failed to parse config file {}", path.display())),
+        Ok(contents) => toml::from_str(&contents).map_err(|source| ConfigError::Parse {
+            path: path.to_path_buf(),
+            source,
+        }),
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(FileConfig::default()),
-        Err(err) => {
-            Err(err).with_context(|| format!("failed to read config file {}", path.display()))
-        }
+        Err(source) => Err(ConfigError::Read {
+            path: path.to_path_buf(),
+            source,
+        }),
     }
 }
 
