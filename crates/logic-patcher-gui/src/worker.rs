@@ -51,7 +51,8 @@ pub fn spawn_patch_job(
         output_dir,
         options: app_options,
         cancel,
-        on_event: None, // Events are forwarded via the channel in spawn_patch_job
+        confirm_in_place: None, // GUI always passes force=true for patch jobs
+        on_event: None,         // Events are forwarded via the channel in spawn_patch_job
     };
 
     app_spawn_patch_job(config)

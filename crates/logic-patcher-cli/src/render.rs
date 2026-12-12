@@ -82,6 +82,9 @@ pub fn run(args: &crate::args::Args) -> Result<Summary, ExitCode> {
             force: args.yes,
         },
         cancel,
+        // In-place confirmation is a frontend concern: the core library
+        // never prompts on stdin itself.
+        confirm_in_place: Some(Arc::new(prompt_in_place_confirmation)),
         on_event: Some({
             let json_results = json_results.clone();
             let progress_bar = progress_bar.clone();
@@ -159,6 +162,22 @@ pub fn run(args: &crate::args::Args) -> Result<Summary, ExitCode> {
     }
 
     determine_exit_code(&result.summary)
+}
+
+/// Prompt on stderr/stdin before an in-place run (unless `--yes`).
+///
+/// Installed as the core pipeline's confirmation handler; returns
+/// whether the user answered exactly `y` (case-insensitive).
+fn prompt_in_place_confirmation(total: usize) -> std::io::Result<bool> {
+    eprintln!(
+        "WARNING: About to modify {} file(s) in-place with automatic backup.",
+        total
+    );
+    eprint!("Continue? [y/N] ");
+    std::io::stderr().flush()?;
+    let mut input = String::new();
+    std::io::stdin().read_line(&mut input)?;
+    Ok(input.trim().eq_ignore_ascii_case("y"))
 }
 
 fn expand_tilde(path: &Path) -> PathBuf {

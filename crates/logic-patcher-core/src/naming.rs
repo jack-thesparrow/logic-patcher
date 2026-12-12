@@ -17,13 +17,24 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 /// Errors from destination naming.
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug)]
 #[non_exhaustive]
 pub enum NamingError {
     /// Source path has no file-name component to derive a destination from.
-    #[error("invalid source path: {}", .0.display())]
     InvalidPath(PathBuf),
 }
+
+impl std::fmt::Display for NamingError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            NamingError::InvalidPath(path) => {
+                write!(f, "invalid source path: {}", path.display())
+            }
+        }
+    }
+}
+
+impl std::error::Error for NamingError {}
 
 /// Generate destination paths for a list of source files.
 ///

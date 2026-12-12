@@ -1,7 +1,7 @@
 //! `inspect` and `verify` subcommands: thin rendering over the core app
 //! layer, which owns all format and validation logic.
 
-use anyhow::{Context, Result};
+use anyhow::Result;
 use logic_patcher_core::app::{InspectConfig, VerifyConfig};
 use std::path::Path;
 
@@ -10,7 +10,10 @@ pub fn inspect(path: &Path, json: bool) -> Result<()> {
         file: path.to_path_buf(),
         json,
     })
-    .with_context(|| format!("failed to inspect {}", path.display()))?;
+    // Flatten to the exact pre-refactor chain wording ("failed to
+    // inspect <path>: <error>") so typed `source()` chains in core do
+    // not change CLI output.
+    .map_err(|e| anyhow::anyhow!("failed to inspect {}: {}", path.display(), e))?;
 
     if json {
         println!("{}", serde_json::to_string_pretty(&result)?);
@@ -38,7 +41,8 @@ pub fn verify(path: &Path, name: String, roll: String) -> Result<()> {
         file: path.to_path_buf(),
         name,
         roll,
-    })?;
+    })
+    .map_err(|e| anyhow::anyhow!("{e}"))?;
     println!("Verified {}", path.display());
     Ok(())
 }

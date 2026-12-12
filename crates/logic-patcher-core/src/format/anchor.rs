@@ -40,7 +40,18 @@ pub const STRICT_ANCHOR_LEN: usize = 20;
 /// Callers must still validate that the byte at that offset is `TC_STRING`
 /// (see `validate_tc_string` / `read_student_identity`).
 pub fn find_anchor_strict(data: &[u8]) -> Option<usize> {
-    memchr::memmem::find(data, STRICT_ANCHOR).map(|anchor_off| anchor_off + STRICT_ANCHOR_LEN)
+    #[cfg(feature = "memchr")]
+    {
+        memchr::memmem::find(data, STRICT_ANCHOR).map(|anchor_off| anchor_off + STRICT_ANCHOR_LEN)
+    }
+    #[cfg(not(feature = "memchr"))]
+    {
+        // `memchr` is optional: fall back to a plain window search with
+        // identical semantics (first occurrence of the strict anchor).
+        data.windows(STRICT_ANCHOR_LEN)
+            .position(|window| window == STRICT_ANCHOR.as_slice())
+            .map(|anchor_off| anchor_off + STRICT_ANCHOR_LEN)
+    }
 }
 
 /// Minimum bytes needed after tag for a valid TC_STRING: 1 tag + 2 length + 0 payload.

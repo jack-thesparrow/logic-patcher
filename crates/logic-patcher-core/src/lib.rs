@@ -11,7 +11,7 @@
 //! - **Source abstraction** (`source`): Folder scanning or explicit file lists
 //! - **Pipeline** (`pipeline`): Batch processing with progress events
 //! - **Atomic I/O** (`fsio`): Safe file reads/writes
-//! - **Error handling** (`error`): Unified error type with `thiserror`
+//! - **Error handling** (`error`): Unified manually-implemented error types (`Display` + `std::error::Error`)
 //!
 //! # Example
 //!

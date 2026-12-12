@@ -60,30 +60,58 @@ const TC_RESET: u8 = 0x79;
 /// Errors from the semantic parser. `Unsupported*` variants mean “this
 /// stream uses a construct the parser deliberately does not implement” —
 /// callers should fall back to the anchor path for those.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum SemanticError {
     /// The stream ended before a complete value could be read.
-    #[error("truncated stream at byte {0}")]
     Truncated(usize),
     /// The stream violates the serialization grammar.
-    #[error("malformed stream: {0}")]
     Malformed(String),
     /// A stream token outside the implemented grammar.
-    #[error("unsupported stream token 0x{0:02X}")]
     UnsupportedToken(u8),
     /// A class whose data protocol is not implemented.
-    #[error("unsupported class in stream: {0}")]
     UnsupportedClass(String),
     /// A `TC_REFERENCE` to a handle that was never assigned.
-    #[error("reference to unknown handle 0x{0:08X}")]
     BadReference(u32),
     /// Nesting exceeds the parser’s recursion budget.
-    #[error("stream nesting too deep")]
     DepthExceeded,
     /// A string payload is not valid modified UTF-8.
-    #[error("modified UTF-8 decode failed: {0}")]
-    Decode(#[from] DecodeError),
+    Decode(DecodeError),
+}
+
+impl std::fmt::Display for SemanticError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            SemanticError::Truncated(offset) => write!(f, "truncated stream at byte {offset}"),
+            SemanticError::Malformed(msg) => write!(f, "malformed stream: {msg}"),
+            SemanticError::UnsupportedToken(token) => {
+                write!(f, "unsupported stream token 0x{token:02X}")
+            }
+            SemanticError::UnsupportedClass(class) => {
+                write!(f, "unsupported class in stream: {class}")
+            }
+            SemanticError::BadReference(handle) => {
+                write!(f, "reference to unknown handle 0x{handle:08X}")
+            }
+            SemanticError::DepthExceeded => write!(f, "stream nesting too deep"),
+            SemanticError::Decode(e) => write!(f, "modified UTF-8 decode failed: {e}"),
+        }
+    }
+}
+
+impl std::error::Error for SemanticError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            SemanticError::Decode(e) => Some(e),
+            _ => None,
+        }
+    }
+}
+
+impl From<DecodeError> for SemanticError {
+    fn from(e: DecodeError) -> Self {
+        SemanticError::Decode(e)
+    }
 }
 
 impl SemanticError {

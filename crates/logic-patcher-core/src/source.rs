@@ -9,17 +9,30 @@ use std::result::Result as StdResult;
 use walkdir::WalkDir;
 
 /// Errors from source discovery.
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug)]
 #[non_exhaustive]
 pub enum SourceError {
     /// The configured folder does not exist.
-    #[error("folder not found: {}", .0.display())]
     FolderNotFound(PathBuf),
 
     /// The configured source path exists but is not a directory.
-    #[error("not a directory: {}", .0.display())]
     NotADirectory(PathBuf),
 }
+
+impl std::fmt::Display for SourceError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            SourceError::FolderNotFound(path) => {
+                write!(f, "folder not found: {}", path.display())
+            }
+            SourceError::NotADirectory(path) => {
+                write!(f, "not a directory: {}", path.display())
+            }
+        }
+    }
+}
+
+impl std::error::Error for SourceError {}
 
 /// Return whether `path` has the only supported extension: lowercase `.logic`.
 pub fn is_logic_file(path: &Path) -> bool {

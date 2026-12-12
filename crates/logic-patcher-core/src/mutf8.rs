@@ -38,8 +38,6 @@
 //! - Rejects malformed continuation bytes
 //! - Rejects unpaired surrogates
 
-use thiserror::Error;
-
 /// Maximum byte length of a `writeUTF` payload (65,535).
 pub const MAX_UTF_LEN: usize = u16::MAX as usize;
 
@@ -230,18 +228,16 @@ pub fn decode(bytes: &[u8]) -> Result<String, DecodeError> {
 }
 
 /// Errors that can occur during MUTF-8 decoding.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum DecodeError {
     /// The byte sequence ended in the middle of a multi-byte character.
-    #[error("truncated sequence at byte {at}")]
     Truncated {
         /// Byte offset where the sequence was cut short.
         at: usize,
     },
 
     /// A continuation byte was missing or had the wrong format.
-    #[error("bad continuation byte at {at}")]
     BadContinuation {
         /// Byte offset of the malformed continuation byte.
         at: usize,
@@ -249,7 +245,6 @@ pub enum DecodeError {
 
     /// A 4-byte UTF-8 lead byte (0xF0–0xFF) was encountered.
     /// These are not valid in modified UTF-8.
-    #[error("four-byte form {byte:02X} at byte {at} (not valid in modified UTF-8)")]
     FourByteForm {
         /// Byte offset of the invalid lead byte.
         at: usize,
@@ -259,12 +254,29 @@ pub enum DecodeError {
 
     /// The decoded code point is not a valid Unicode scalar value
     /// (e.g., an unpaired surrogate).
-    #[error("invalid code point at byte {at}")]
     InvalidCodePoint {
         /// Byte offset where decoding failed.
         at: usize,
     },
 }
+
+impl std::fmt::Display for DecodeError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            DecodeError::Truncated { at } => write!(f, "truncated sequence at byte {at}"),
+            DecodeError::BadContinuation { at } => write!(f, "bad continuation byte at {at}"),
+            DecodeError::FourByteForm { at, byte } => write!(
+                f,
+                "four-byte form {byte:02X} at byte {at} (not valid in modified UTF-8)"
+            ),
+            DecodeError::InvalidCodePoint { at } => {
+                write!(f, "invalid code point at byte {at}")
+            }
+        }
+    }
+}
+
+impl std::error::Error for DecodeError {}
 
 #[cfg(test)]
 mod tests {
