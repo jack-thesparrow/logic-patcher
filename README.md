@@ -48,6 +48,11 @@ originals are not modified.
   file list, in parallel by default.
 - `inspect` and `verify` subcommands for reading identities back out of a
   file, with `--json` for machine-readable output.
+- Semantic stream parsing: identity labels are located the way the
+  simulator finds them (top-level `LogicLabelId` children of the diagram),
+  handling long strings, shared references, duplicate and nested labels.
+  `--first-only` mimics the simulator's first-label reuse instead of
+  patching every identity label.
 - `extract` writes the bundled template `.logic` files to a directory,
   already patched with your identity. It refuses to use a directory that
   already has contents unless you pass `--force`, which replaces them.
@@ -182,10 +187,17 @@ a `TC_STRING` (tag `0x74`) holds the student identity as a 2-byte
 big-endian length followed by that many bytes of modified UTF-8. The name
 and roll number are stored concatenated in that one string.
 
-The patcher scans for a fixed anchor byte sequence that precedes the
-string, validates the tag and bounds, then replaces the payload with the
-re-encoded new identity and updated length. Files that don't match the
-expected layout are skipped and reported, never guessed at.
+The patcher parses the stream semantically (`format::semantic`): it reads
+class descriptors, objects, fields, and handles, rebuilds the object
+graph, and finds the identity exactly where the simulator's Save code
+looks — the `text` fields of `LogicLabelId` components that are direct
+children of the root diagram. It then rewrites only those string tokens
+(`TC_STRING` or `TC_LONGSTRING`, shared references included), leaving
+every other byte and handle untouched, and re-parses the result to verify
+it before writing. The older fixed-anchor byte scan remains as a
+fallback for streams the semantic parser does not implement. Files whose
+identity can't be located unambiguously are skipped and reported, never
+guessed at. See `docs/FORMAT.md` for the full format description.
 
 Modified UTF-8 differs from standard UTF-8 for astral characters (they
 are encoded as surrogate pairs, 6 bytes per code point), which the codec
