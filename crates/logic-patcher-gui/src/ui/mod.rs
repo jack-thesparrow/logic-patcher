@@ -2,15 +2,18 @@
 //! curved window frame, 8-edge drag-resizing, blinking cursor, and full CLI parity.
 //!
 //! Screen/panel rendering lives in submodules (`titlebar`, `identity`,
-//! `tabs`, `log`, `footer`, `about`); this module holds the view struct,
-//! event handling, text editing, and shared helpers.
+//! `tabs`, `log`, `footer`, `about`); this module is the root
+//! composition: the `PatcherView` struct, keyboard handling, and
+//! rendering orchestration. Pure logic elsewhere: text editing
+//! (`text_edit`), frame math (`animation`), job lifecycle
+//! (`crate::jobs`), secondary windows (`windows`).
 
+use crate::jobs::JobHandle;
 pub(crate) use crate::state::{
     InputMode, LogEntry, LogKind, PatcherState, StatusKind, UpdateStatus,
 };
 pub(crate) use crate::theme::{AccentTheme, ThemeColors};
 pub(crate) use crate::updater;
-pub(crate) use crate::worker::{spawn_extract_job, spawn_patch_job};
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 pub(crate) use gpui::LinuxWindowBackground;
 pub(crate) use gpui::prelude::FluentBuilder;
@@ -24,26 +27,29 @@ pub(crate) use gpui::{
 
 pub(crate) use logic_patcher_core::{CancelToken, StudentIdentity};
 pub(crate) use std::path::PathBuf;
-pub(crate) use std::sync::mpsc::Receiver;
 pub(crate) use std::time::Duration;
 pub(crate) use unicode_segmentation::UnicodeSegmentation;
 
 mod about;
+mod animation;
 mod extract_tab;
 mod footer;
 mod identity;
 mod inspect_tab;
 mod log;
 mod tabs;
+mod text_edit;
 mod titlebar;
+mod windows;
 
-use about::{open_about_window_for, open_pirate_window_for};
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum ActiveField {
-    Name,
-    Roll,
-}
+use animation::{ease_in_out_cubic, ease_out_cubic, smoothstep};
+use text_edit::{
+    ActiveField, TextEditState, contains_emoji, display_grapheme, emoji_run_elements,
+    grapheme_byte_offset, grapheme_count, is_emoji_grapheme, sanitize_paste, word_backward,
+    word_forward, wrap_tokens,
+};
+pub(crate) use windows::install_main_close_observer;
+use windows::{open_about_window_for, open_pirate_window_for};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ActiveTab {
@@ -60,22 +66,6 @@ impl ActiveTab {
             ActiveTab::Extract => 2,
         }
     }
-}
-
-/// Text-editing state for the two identity fields (name / roll):
-/// focus, cursor and selection, plus the measured layout needed to map
-/// pointer positions to grapheme indices. Kept together because every
-/// identity-field interaction touches several of these at once.
-struct TextEditState {
-    active_field: Option<ActiveField>,
-    cursor_visible: bool,
-    cursor_pos: usize,
-    selection_start: Option<usize>,
-    input_bounds: [Option<Bounds<Pixels>>; 2],
-    input_scroll: [Pixels; 2],
-    grapheme_bounds: [Vec<Bounds<Pixels>>; 2],
-    space_width: Pixels,
-    space_measured: bool,
 }
 
 /// Root GPUI view holding the patcher state, animation targets, cursor blink, and overlays.
@@ -134,17 +124,7 @@ impl PatcherView {
         Self {
             state: PatcherState::default(),
             active_tab: ActiveTab::Patch,
-            text: TextEditState {
-                active_field: Some(ActiveField::Name),
-                cursor_visible: true,
-                cursor_pos: 0,
-                selection_start: None,
-                input_bounds: [None, None],
-                input_scroll: [px(0.0), px(0.0)],
-                grapheme_bounds: std::array::from_fn(|_| Vec::new()),
-                space_width: px(4.0),
-                space_measured: false,
-            },
+            text: TextEditState::default(),
             inspect_target: None,
             accent_theme: AccentTheme::default(),
             menu_open: false,
@@ -184,19 +164,9 @@ impl PatcherView {
         let dt = (now - self.last_frame).as_secs_f32().clamp(0.0, 0.05);
         self.last_frame = now;
 
-        fn approach(current: f32, target: f32, rate: f32, snap: f32, dt: f32) -> (f32, bool) {
-            let diff = target - current;
-            if diff.abs() <= snap {
-                (target, false)
-            } else {
-                let k = 1.0 - (-rate * dt).exp();
-                (current + diff * k, true)
-            }
-        }
-
         let mut animating = false;
 
-        let (v, a) = approach(
+        let (v, a) = animation::approach(
             self.display_progress,
             self.state.progress_fraction(),
             9.0,
@@ -206,7 +176,7 @@ impl PatcherView {
         self.display_progress = v;
         animating |= a;
 
-        let (v, a) = approach(
+        let (v, a) = animation::approach(
             self.options_anim,
             if self.options_open { 1.0 } else { 0.0 },
             13.0,
@@ -216,7 +186,7 @@ impl PatcherView {
         self.options_anim = v;
         animating |= a;
 
-        let (v, a) = approach(
+        let (v, a) = animation::approach(
             self.tab_anim,
             self.active_tab.index() as f32,
             13.0,
@@ -226,7 +196,7 @@ impl PatcherView {
         self.tab_anim = v;
         animating |= a;
 
-        let (v, a) = approach(
+        let (v, a) = animation::approach(
             self.menu_anim,
             if self.menu_open { 1.0 } else { 0.0 },
             13.0,
@@ -373,131 +343,96 @@ impl PatcherView {
         }
     }
 
-    fn text_mut(&mut self, field: ActiveField) -> &mut String {
-        match field {
-            ActiveField::Name => &mut self.state.name,
-            ActiveField::Roll => &mut self.state.roll,
-        }
+    fn field_index(field: ActiveField) -> usize {
+        field.index()
     }
 
-    fn field_index(field: ActiveField) -> usize {
-        match field {
-            ActiveField::Name => 0,
-            ActiveField::Roll => 1,
-        }
-    }
+    // Thin GPUI-facing wrappers over `text_edit::TextEditState` (pure
+    // cursor/selection/edit logic lives there, headless-tested).
 
     fn cursor_for_pointer(&self, field: ActiveField, pointer_x: Pixels) -> usize {
-        let length = grapheme_count(self.text(field));
-        let grapheme_bounds = &self.text.grapheme_bounds[Self::field_index(field)];
-        if grapheme_bounds.len() == length {
-            for (index, bounds) in grapheme_bounds.iter().enumerate() {
-                let midpoint = bounds.origin.x + bounds.size.width / 2.0;
-                if pointer_x <= midpoint {
-                    return index;
-                }
-            }
-            return length;
-        }
-        let Some(bounds) = self.text.input_bounds[Self::field_index(field)] else {
-            return length;
-        };
-        let content_width = bounds.size.width - px(20.0);
-        if content_width <= px(0.0) {
-            return length;
-        }
-        let fraction = ((pointer_x - bounds.origin.x - px(10.0)
-            + self.text.input_scroll[Self::field_index(field)])
-            / content_width)
-            .clamp(0.0, 1.0);
-        (fraction * length as f32).round() as usize
+        self.text
+            .cursor_for_pointer(field, grapheme_count(self.text(field)), pointer_x)
     }
 
     fn selected_range(&self, field: ActiveField) -> Option<std::ops::Range<usize>> {
-        let anchor = self.text.selection_start?;
-        let end = self.text.cursor_pos.min(grapheme_count(self.text(field)));
-        (anchor != end).then(|| anchor.min(end)..anchor.max(end))
-    }
-
-    fn clear_selection(&mut self) {
-        self.text.selection_start = None;
+        self.text.selected_range(self.text(field))
     }
 
     fn move_cursor(&mut self, field: ActiveField, position: usize, extend: bool) {
-        let position = position.min(grapheme_count(self.text(field)));
-        if extend {
-            self.text
-                .selection_start
-                .get_or_insert(self.text.cursor_pos);
-        } else {
-            self.clear_selection();
+        match field {
+            ActiveField::Name => {
+                let value = &self.state.name;
+                self.text.move_cursor(value, position, extend);
+            }
+            ActiveField::Roll => {
+                let value = &self.state.roll;
+                self.text.move_cursor(value, position, extend);
+            }
         }
-        self.text.cursor_pos = position;
     }
 
     fn replace_selection(&mut self, field: ActiveField, replacement: &str) {
-        let range = self
-            .selected_range(field)
-            .unwrap_or(self.text.cursor_pos..self.text.cursor_pos);
-        let start = grapheme_byte_offset(self.text(field), range.start);
-        let end = grapheme_byte_offset(self.text(field), range.end);
-        self.text_mut(field).replace_range(start..end, replacement);
-        self.text.cursor_pos = range.start + grapheme_count(replacement);
-        self.clear_selection();
         match field {
-            ActiveField::Name => self.state.name_invalid = false,
-            ActiveField::Roll => self.state.roll_invalid = false,
+            ActiveField::Name => {
+                self.text
+                    .replace_selection(&mut self.state.name, replacement);
+                self.state.name_invalid = false;
+            }
+            ActiveField::Roll => {
+                self.text
+                    .replace_selection(&mut self.state.roll, replacement);
+                self.state.roll_invalid = false;
+            }
         }
     }
 
     fn delete_range(&mut self, field: ActiveField, range: std::ops::Range<usize>) {
-        let start = grapheme_byte_offset(self.text(field), range.start);
-        let end = grapheme_byte_offset(self.text(field), range.end);
-        self.text_mut(field).replace_range(start..end, "");
-        self.text.cursor_pos = range.start;
-        self.clear_selection();
+        match field {
+            ActiveField::Name => self.text.delete_range(&mut self.state.name, range),
+            ActiveField::Roll => self.text.delete_range(&mut self.state.roll, range),
+        }
     }
 
     fn backspace(&mut self, field: ActiveField) {
-        if let Some(range) = self.selected_range(field) {
-            self.delete_range(field, range);
-        } else if self.text.cursor_pos > 0 {
-            self.delete_range(field, self.text.cursor_pos - 1..self.text.cursor_pos);
+        match field {
+            ActiveField::Name => self.text.backspace(&mut self.state.name),
+            ActiveField::Roll => self.text.backspace(&mut self.state.roll),
         }
     }
 
     fn delete_forward(&mut self, field: ActiveField) {
-        if let Some(range) = self.selected_range(field) {
-            self.delete_range(field, range);
-        } else {
-            let end = grapheme_count(self.text(field));
-            if self.text.cursor_pos < end {
-                self.delete_range(field, self.text.cursor_pos..self.text.cursor_pos + 1);
-            }
+        match field {
+            ActiveField::Name => self.text.delete_forward(&mut self.state.name),
+            ActiveField::Roll => self.text.delete_forward(&mut self.state.roll),
         }
     }
 
     fn delete_word_backward(&mut self, field: ActiveField) {
-        if let Some(range) = self.selected_range(field) {
-            self.delete_range(field, range);
-        } else {
-            let start = word_backward(self.text(field), self.text.cursor_pos);
-            self.delete_range(field, start..self.text.cursor_pos);
+        match field {
+            ActiveField::Name => self.text.delete_word_backward(&mut self.state.name),
+            ActiveField::Roll => self.text.delete_word_backward(&mut self.state.roll),
         }
     }
 
     fn delete_word_forward(&mut self, field: ActiveField) {
-        if let Some(range) = self.selected_range(field) {
-            self.delete_range(field, range);
-        } else {
-            let end = word_forward(self.text(field), self.text.cursor_pos);
-            self.delete_range(field, self.text.cursor_pos..end);
+        match field {
+            ActiveField::Name => self.text.delete_word_forward(&mut self.state.name),
+            ActiveField::Roll => self.text.delete_word_forward(&mut self.state.roll),
         }
     }
 
     fn select_all(&mut self, field: ActiveField) {
-        self.text.selection_start = Some(0);
-        self.text.cursor_pos = grapheme_count(self.text(field));
+        match field {
+            ActiveField::Name => {
+                let value = &self.state.name;
+                self.text.select_all(value);
+            }
+            ActiveField::Roll => {
+                let value = &self.state.roll;
+                self.text.select_all(value);
+            }
+        }
     }
 
     fn copy_selection(&self, field: ActiveField, cx: &mut Context<Self>) {
@@ -520,16 +455,7 @@ impl PatcherView {
     fn paste(&mut self, field: ActiveField, cx: &mut Context<Self>) {
         if let Some(text) = cx.read_from_clipboard().and_then(|item| item.text()) {
             // Single-line fields: folds pasted new-lines/tabs into spaces.
-            let sanitized: String = text
-                .chars()
-                .map(|c| {
-                    if matches!(c, '\n' | '\r' | '\t') {
-                        ' '
-                    } else {
-                        c
-                    }
-                })
-                .collect();
+            let sanitized = sanitize_paste(&text);
             self.replace_selection(field, &sanitized);
         }
     }
@@ -566,29 +492,24 @@ impl PatcherView {
         .detach();
     }
 
-    fn poll_worker_events(
-        &mut self,
-        rx: Receiver<logic_patcher_core::Event>,
-        cx: &mut Context<Self>,
-    ) {
+    /// Drive a [`JobHandle`] on the GPUI executor: poll every 16 ms,
+    /// apply drained events to state, stop on `Finished` (or when the
+    /// state is no longer running and nothing arrived).
+    fn poll_job(&mut self, mut job: JobHandle, cx: &mut Context<Self>) {
         cx.spawn(async move |this, cx| {
             loop {
                 cx.background_executor()
                     .timer(Duration::from_millis(16))
                     .await;
-                let mut done = false;
-                let mut updated = false;
-                while let Ok(event) = rx.try_recv() {
-                    updated = true;
-                    let is_finished = matches!(event, logic_patcher_core::Event::Finished { .. });
+                let step = job.poll();
+                let updated = !step.events.is_empty();
+                let done = step.finished;
+                for event in &step.events {
                     let _ = this.update(cx, |view, cx| {
-                        view.state.apply_event(&event);
+                        view.state.apply_event(event);
                         view.log_scroll_handle.scroll_to_bottom();
                         cx.notify();
                     });
-                    if is_finished {
-                        done = true;
-                    }
                 }
                 if done {
                     break;
@@ -638,19 +559,18 @@ impl PatcherView {
             }
         });
 
-        let cancel = CancelToken::default();
         self.display_progress = 0.0;
-        self.state.begin_run(cancel.clone(), out_dir.clone());
-        let rx = spawn_patch_job(
+        let job = JobHandle::spawn_patch(
             self.state.mode,
             self.state.active_paths().to_vec(),
-            out_dir,
+            out_dir.clone(),
             identity,
             self.state.options.clone(),
-            cancel,
+            CancelToken::default(),
         );
+        self.state.begin_run(job.cancel_token(), out_dir);
         cx.notify();
-        self.poll_worker_events(rx, cx);
+        self.poll_job(job, cx);
     }
 
     fn start_extract_and_patch(&mut self, cx: &mut Context<Self>) {
@@ -688,9 +608,14 @@ impl PatcherView {
 
         if self.state.output_dir.is_some() {
             let target_dir = self.state.output_dir.clone().unwrap();
-            let cancel = CancelToken::default();
             self.display_progress = 0.0;
-            self.state.begin_run(cancel.clone(), target_dir.clone());
+            let job = JobHandle::spawn_extract(
+                target_dir.clone(),
+                identity,
+                self.state.options.clone(),
+                CancelToken::default(),
+            );
+            self.state.begin_run(job.cancel_token(), target_dir.clone());
             self.state.logs.push(LogEntry {
                 kind: LogKind::Header,
                 text: format!(
@@ -698,17 +623,21 @@ impl PatcherView {
                     target_dir.display()
                 ),
             });
-            let rx = spawn_extract_job(target_dir, identity, self.state.options.clone(), cancel);
             cx.notify();
-            self.poll_worker_events(rx, cx);
+            self.poll_job(job, cx);
         } else {
             cx.spawn(async move |this, cx| {
                 if let Some(fh) = rfd::AsyncFileDialog::new().pick_folder().await {
                     let target_dir = fh.path().join("logic-patcher-assets");
-                    let cancel = CancelToken::default();
                     let _ = this.update(cx, |view, cx| {
                         view.display_progress = 0.0;
-                        view.state.begin_run(cancel.clone(), target_dir.clone());
+                        let job = JobHandle::spawn_extract(
+                            target_dir.clone(),
+                            identity,
+                            view.state.options.clone(),
+                            CancelToken::default(),
+                        );
+                        view.state.begin_run(job.cancel_token(), target_dir.clone());
                         view.state.logs.push(LogEntry {
                             kind: LogKind::Header,
                             text: format!(
@@ -716,14 +645,8 @@ impl PatcherView {
                                 target_dir.display()
                             ),
                         });
-                        let rx = spawn_extract_job(
-                            target_dir,
-                            identity,
-                            view.state.options.clone(),
-                            cancel,
-                        );
                         cx.notify();
-                        view.poll_worker_events(rx, cx);
+                        view.poll_job(job, cx);
                     });
                 }
             })
@@ -1181,24 +1104,6 @@ fn cursor_element(show: bool, theme: ThemeColors) -> gpui::Div {
     })
 }
 
-fn ease_out_cubic(t: f32) -> f32 {
-    1.0 - (1.0 - t.clamp(0.0, 1.0)).powi(3)
-}
-
-fn ease_in_out_cubic(t: f32) -> f32 {
-    let t = t.clamp(0.0, 1.0);
-    if t < 0.5 {
-        4.0 * t * t * t
-    } else {
-        1.0 - (-2.0 * t + 2.0).powi(3) / 2.0
-    }
-}
-
-fn smoothstep(t: f32) -> f32 {
-    let t = t.clamp(0.0, 1.0);
-    t * t * (3.0 - 2.0 * t)
-}
-
 fn mono_font(weight: FontWeight) -> gpui::Font {
     let mut font = gpui::font("DejaVu Sans Mono");
     font.weight = weight;
@@ -1227,286 +1132,4 @@ fn emoji_font() -> gpui::Font {
         "Noto Sans Symbols 2".to_owned(),
     ]));
     font
-}
-
-fn is_emoji_grapheme(grapheme: &str) -> bool {
-    grapheme.chars().any(|character| {
-        let cp = character as u32;
-        matches!(
-            cp,
-            0x1F000..=0x1FAFF
-                | 0x2600..=0x27BF
-                | 0x2300..=0x23FF
-                | 0x2B00..=0x2BFF
-                | 0x203C
-                | 0x2049
-                | 0x2122
-                | 0x2139
-                | 0x2194..=0x2199
-                | 0x21A9..=0x21AA
-                | 0x24C2
-                | 0x25AA..=0x25AB
-                | 0x25B6
-                | 0x25C0
-                | 0x25FB..=0x25FE
-                | 0x2934..=0x2935
-                | 0x3030
-                | 0x303D
-                | 0x3297
-                | 0x3299
-                | 0xfe0f
-        )
-    })
-}
-
-/// Whether a variation selector is needed to request emoji presentation
-/// (color glyphs) for this grapheme. Only applies to single-codepoint
-/// graphemes whose base defaults to text presentation; ZWJ sequences, keycap
-/// sequences and already-qualified graphemes are left alone.
-fn needs_vs16(grapheme: &str) -> bool {
-    if grapheme.contains('\u{fe0f}')
-        || grapheme.contains('\u{200d}')
-        || grapheme.contains('\u{20e3}')
-    {
-        return false;
-    }
-    let mut chars = grapheme.chars();
-    let Some(first) = chars.next() else {
-        return false;
-    };
-    if chars.next().is_some() {
-        return false;
-    }
-    let cp = first as u32;
-    matches!(
-        cp,
-        0x203C
-            | 0x2049
-            | 0x2122
-            | 0x2139
-            | 0x2194..=0x2199
-            | 0x21A9..=0x21AA
-            | 0x231A..=0x231B
-            | 0x23E9..=0x23F3
-            | 0x23F8..=0x23FA
-            | 0x24C2
-            | 0x25AA..=0x25AB
-            | 0x25B6
-            | 0x25C0
-            | 0x25FB..=0x25FE
-            | 0x2600..=0x27BF
-            | 0x2934..=0x2935
-            | 0x2B00..=0x2BFF
-            | 0x3030
-            | 0x303D
-            | 0x3297
-            | 0x3299
-    )
-}
-
-fn display_grapheme(grapheme: &str) -> String {
-    if needs_vs16(grapheme) {
-        format!("{grapheme}\u{fe0f}")
-    } else {
-        grapheme.to_owned()
-    }
-}
-
-/// Split text into consecutive non-emoji / emoji runs for rich rendering.
-/// ASCII text short-circuits to a single run (the overwhelmingly common
-/// case for log lines, and keeps per-frame layout cheap during resizes).
-fn emoji_runs(text: &str) -> Vec<(String, bool)> {
-    if text.is_ascii() {
-        return vec![(text.to_owned(), false)];
-    }
-    let mut runs: Vec<(String, bool)> = Vec::new();
-    for grapheme in text.graphemes(true) {
-        let emoji = is_emoji_grapheme(grapheme);
-        let display = if emoji {
-            display_grapheme(grapheme)
-        } else {
-            grapheme.to_owned()
-        };
-        match runs.last_mut() {
-            Some((run, run_emoji)) if *run_emoji == emoji => run.push_str(&display),
-            _ => runs.push((display, emoji)),
-        }
-    }
-    runs
-}
-
-/// Like `emoji_runs`, but non-emoji runs are further split after each
-/// space so a flex-wrap container can break lines at word boundaries
-/// instead of clipping (used for log lines containing emoji).
-fn wrap_tokens(text: &str) -> Vec<(String, bool)> {
-    let mut tokens: Vec<(String, bool)> = Vec::new();
-    for (run, emoji) in emoji_runs(text) {
-        if emoji {
-            tokens.push((run, true));
-            continue;
-        }
-        let mut cur = String::new();
-        for ch in run.chars() {
-            cur.push(ch);
-            if ch == ' ' && !cur.is_empty() {
-                tokens.push((std::mem::take(&mut cur), false));
-            }
-        }
-        if !cur.is_empty() {
-            tokens.push((cur, false));
-        }
-    }
-    tokens
-}
-
-fn contains_emoji(text: &str) -> bool {
-    !text.is_ascii() && emoji_runs(text).iter().any(|(_, emoji)| *emoji)
-}
-
-/// Run divs with the color-emoji font applied to emoji runs (see
-/// `emoji_font`). For single-line, no-wrap surfaces (path rows, status).
-fn emoji_run_elements(text: &str) -> Vec<gpui::Div> {
-    emoji_runs(text)
-        .into_iter()
-        .map(|(text, emoji)| {
-            div()
-                .flex_shrink_0()
-                .whitespace_nowrap()
-                .font(if emoji {
-                    emoji_font()
-                } else {
-                    text_input_font()
-                })
-                .child(text)
-        })
-        .collect()
-}
-
-fn grapheme_count(text: &str) -> usize {
-    text.graphemes(true).count()
-}
-
-fn grapheme_byte_offset(text: &str, index: usize) -> usize {
-    text.grapheme_indices(true)
-        .nth(index)
-        .map_or(text.len(), |(offset, _)| offset)
-}
-
-fn is_word_grapheme(grapheme: &str) -> bool {
-    grapheme
-        .chars()
-        .any(|character| character.is_alphanumeric() || character == '_')
-}
-
-fn word_backward(text: &str, cursor: usize) -> usize {
-    let graphemes: Vec<_> = text.graphemes(true).collect();
-    let mut position = cursor.min(graphemes.len());
-    while position > 0 && !is_word_grapheme(graphemes[position - 1]) {
-        position -= 1;
-    }
-    while position > 0 && is_word_grapheme(graphemes[position - 1]) {
-        position -= 1;
-    }
-    position
-}
-
-fn word_forward(text: &str, cursor: usize) -> usize {
-    let graphemes: Vec<_> = text.graphemes(true).collect();
-    let mut position = cursor.min(graphemes.len());
-    while position < graphemes.len() && !is_word_grapheme(graphemes[position]) {
-        position += 1;
-    }
-    while position < graphemes.len() && is_word_grapheme(graphemes[position]) {
-        position += 1;
-    }
-    position
-}
-
-#[cfg(test)]
-mod text_editing_tests {
-    use super::{
-        contains_emoji, display_grapheme, emoji_runs, grapheme_byte_offset, grapheme_count,
-        is_emoji_grapheme, word_backward, word_forward, wrap_tokens,
-    };
-
-    #[test]
-    fn grapheme_offsets_do_not_split_combining_or_emoji_sequences() {
-        let text = "a🇮🇳e\u{301}";
-        assert_eq!(grapheme_count(text), 3);
-        assert_eq!(&text[..grapheme_byte_offset(text, 2)], "a🇮🇳");
-    }
-
-    #[test]
-    fn word_navigation_skips_punctuation_and_whitespace() {
-        let text = "one, two_three!";
-        assert_eq!(word_forward(text, 0), 3);
-        assert_eq!(word_forward(text, 3), 14);
-        assert_eq!(word_backward(text, 14), 5);
-    }
-
-    #[test]
-    fn emoji_graphemes_are_detected() {
-        assert!(is_emoji_grapheme("😀"));
-        assert!(is_emoji_grapheme("👩‍💻"));
-        assert!(is_emoji_grapheme("❤️"));
-        assert!(is_emoji_grapheme("🇮🇳"));
-        assert!(!is_emoji_grapheme("a"));
-        assert!(!is_emoji_grapheme(" "));
-        assert!(!is_emoji_grapheme("é"));
-    }
-
-    #[test]
-    fn text_presentation_emoji_get_vs16_color_request() {
-        assert_eq!(display_grapheme("❤"), "❤️");
-        assert_eq!(display_grapheme("☀"), "☀️");
-        // Already-qualified, ZWJ sequences and default-emoji bases untouched.
-        assert_eq!(display_grapheme("❤️"), "❤️");
-        assert_eq!(display_grapheme("👩‍💻"), "👩‍💻");
-        assert_eq!(display_grapheme("😀"), "😀");
-        assert_eq!(display_grapheme("a"), "a");
-    }
-
-    #[test]
-    fn emoji_runs_split_and_group() {
-        assert_eq!(
-            emoji_runs("plain ascii"),
-            vec![("plain ascii".to_string(), false)]
-        );
-        assert_eq!(
-            emoji_runs("patched 😀 file ❤.logic"),
-            vec![
-                ("patched ".to_string(), false),
-                ("😀".to_string(), true),
-                (" file ".to_string(), false),
-                ("❤️".to_string(), true),
-                (".logic".to_string(), false),
-            ]
-        );
-        // Consecutive emoji stay in one run.
-        assert_eq!(
-            emoji_runs("a👩‍💻🇮🇳b"),
-            vec![
-                ("a".to_string(), false),
-                ("👩‍💻🇮🇳".to_string(), true),
-                ("b".to_string(), false),
-            ]
-        );
-    }
-
-    #[test]
-    fn wrap_tokens_split_at_spaces() {
-        assert_eq!(
-            wrap_tokens("patched 😀 file one two"),
-            vec![
-                ("patched ".to_string(), false),
-                ("😀".to_string(), true),
-                (" ".to_string(), false),
-                ("file ".to_string(), false),
-                ("one ".to_string(), false),
-                ("two".to_string(), false),
-            ]
-        );
-        assert!(!contains_emoji("plain ascii log line"));
-        assert!(contains_emoji("done 😀"));
-    }
 }

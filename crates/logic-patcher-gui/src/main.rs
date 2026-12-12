@@ -1,11 +1,11 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod jobs;
 mod pirate;
 mod state;
 mod theme;
 mod ui;
 mod updater;
-mod worker;
 
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 use gpui::LinuxWindowBackground;
@@ -46,17 +46,7 @@ fn main() {
             )
             .expect("failed to open Logic Patcher window");
         // The main patcher owns every other window (About, the hidden
-        // Pirate window): closing it closes the whole app with it, so no
-        // secondary window — and no chiptune — can outlive it. The
-        // subscription is detached so the observer lives for the app.
-        let main_window_id = AnyWindowHandle::from(main_handle).window_id();
-        cx.on_window_closed(move |cx, closed_window_id| {
-            if closed_window_id == main_window_id {
-                pirate::set_active(false);
-                pirate::stop_theme();
-                cx.quit();
-            }
-        })
-        .detach();
+        // Pirate window): closing it closes the whole app with it.
+        ui::install_main_close_observer(cx, AnyWindowHandle::from(main_handle));
     });
 }
