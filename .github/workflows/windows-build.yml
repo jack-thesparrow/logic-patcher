@@ -28,6 +28,9 @@ jobs:
       - name: Build release binaries
         run: cargo build --release -p logic-patcher-cli -p logic-patcher-gui
 
+      - name: Run workspace tests on Windows
+        run: cargo test --workspace
+
       - name: Smoke-test the CLI
         shell: bash
         run: |
