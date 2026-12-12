@@ -55,7 +55,7 @@ use text_edit::{
     word_forward, wrap_tokens,
 };
 pub(crate) use windows::install_main_close_observer;
-use windows::{open_about_window_for, open_pirate_window_for};
+use windows::{open_about_window_for, open_pirate_window_for, render_resize_handles};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ActiveTab {
@@ -709,119 +709,6 @@ impl Render for PatcherView {
                 el.child(self.render_menu_dropdown(theme, cx))
             })
     }
-}
-
-/// Invisible edge & corner hitboxes enabling drag-resizing on Wayland, X11, and Windows.
-fn render_resize_handles() -> Vec<gpui::AnyElement> {
-    let edge = px(5.0);
-    let corner = px(10.0);
-
-    vec![
-        div()
-            .id("resize-top")
-            .absolute()
-            .top_0()
-            .left(corner)
-            .right(corner)
-            .h(edge)
-            .cursor_n_resize()
-            .on_mouse_down(MouseButton::Left, |_, window, cx| {
-                cx.stop_propagation();
-                window.start_window_resize(ResizeEdge::Top);
-            })
-            .into_any_element(),
-        div()
-            .id("resize-bottom")
-            .absolute()
-            .bottom_0()
-            .left(corner)
-            .right(corner)
-            .h(edge)
-            .cursor_s_resize()
-            .on_mouse_down(MouseButton::Left, |_, window, cx| {
-                cx.stop_propagation();
-                window.start_window_resize(ResizeEdge::Bottom);
-            })
-            .into_any_element(),
-        div()
-            .id("resize-left")
-            .absolute()
-            .left_0()
-            .top(corner)
-            .bottom(corner)
-            .w(edge)
-            .cursor_w_resize()
-            .on_mouse_down(MouseButton::Left, |_, window, cx| {
-                cx.stop_propagation();
-                window.start_window_resize(ResizeEdge::Left);
-            })
-            .into_any_element(),
-        div()
-            .id("resize-right")
-            .absolute()
-            .right_0()
-            .top(corner)
-            .bottom(corner)
-            .w(edge)
-            .cursor_e_resize()
-            .on_mouse_down(MouseButton::Left, |_, window, cx| {
-                cx.stop_propagation();
-                window.start_window_resize(ResizeEdge::Right);
-            })
-            .into_any_element(),
-        div()
-            .id("resize-top-left")
-            .absolute()
-            .top_0()
-            .left_0()
-            .w(corner)
-            .h(corner)
-            .cursor_nw_resize()
-            .on_mouse_down(MouseButton::Left, |_, window, cx| {
-                cx.stop_propagation();
-                window.start_window_resize(ResizeEdge::TopLeft);
-            })
-            .into_any_element(),
-        div()
-            .id("resize-top-right")
-            .absolute()
-            .top_0()
-            .right_0()
-            .w(corner)
-            .h(corner)
-            .cursor_ne_resize()
-            .on_mouse_down(MouseButton::Left, |_, window, cx| {
-                cx.stop_propagation();
-                window.start_window_resize(ResizeEdge::TopRight);
-            })
-            .into_any_element(),
-        div()
-            .id("resize-bottom-left")
-            .absolute()
-            .bottom_0()
-            .left_0()
-            .w(corner)
-            .h(corner)
-            .cursor_sw_resize()
-            .on_mouse_down(MouseButton::Left, |_, window, cx| {
-                cx.stop_propagation();
-                window.start_window_resize(ResizeEdge::BottomLeft);
-            })
-            .into_any_element(),
-        div()
-            .id("resize-bottom-right")
-            .absolute()
-            .bottom_0()
-            .right_0()
-            .w(corner)
-            .h(corner)
-            .cursor_se_resize()
-            .on_mouse_down(MouseButton::Left, |_, window, cx| {
-                cx.stop_propagation();
-                window.start_window_resize(ResizeEdge::BottomRight);
-            })
-            .into_any_element(),
-    ]
 }
 
 fn cursor_element(show: bool, theme: ThemeColors) -> gpui::Div {

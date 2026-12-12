@@ -56,3 +56,20 @@ after Phase 4 (GUI view decomposition) and at final sign-off.
 - Golden CLI outputs captured outside the repo (`/tmp/opencode/golden/`)
   for `--help`, `--version`, inspect/verify per fixture, dry-run patch,
   empty-name patch, and bad-subcommand.
+
+## Post-refactor status (2026-12-12, after Phase 4)
+
+- [x] **Launch smoke ( automated here )**: rebuilt `logic-patcher-gui`
+      launched on `DISPLAY=:0`, stayed alive rendering for 4 s+ until
+      killed by timeout — no startup panic in the restructured root
+      view, windows module, or job wiring.
+- [ ] Patch flow, pirate logo clicks, pirate Ctrl+Shift+P, and
+      close-main-closes-all: **still require a human pass** — this
+      environment has no screenshot/input automation (no xdotool;
+      X root-window capture unavailable), and gpui's headless
+      `TestApp` needs its `test-support` feature, which was
+      deliberately not added to the lockfile. The About↔Pirate root
+      swap uses `Window::defer` + `replace_root` (verified against
+      gpui-ce 0.3 source in the cargo registry) and all pirate logic
+      reachable headlessly (engage registry, status mapping, pixel
+      maps, audio lifecycle) is unit-tested.
