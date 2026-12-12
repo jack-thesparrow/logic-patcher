@@ -45,6 +45,38 @@ after Phase 4 (GUI view decomposition) and at final sign-off.
       quits the app: secondary windows close, chiptune stops, no
       orphaned process remains.
 
+## Windows pre-release check (CI-built artifact)
+
+Built by the manual *Windows build* workflow on `windows-latest`
+(commit `457aa58`, branch `decompile_sim`):
+https://github.com/jack-thesparrow/logic-patcher/actions/runs/49002020398
+— release build, **workspace tests on Windows**, and CLI smoke
+(`--version`/`--help`/`inspect`) all passed; this also compile-checks
+the WinMM pirate-audio FFI and the `MoveFileExW` atomic-write path,
+which cannot be built in the Linux dev environment.
+
+Artifact `logic-patcher-windows` (download from the run page;
+SmartScreen may warn — binaries are unsigned):
+
+- `logic-patcher.exe` — sha256 `4ab72745176cd5f034a719a94dd8585c19732e9280cd014bd4e16cb5f21f2425`
+- `logic-patcher-gui.exe` — sha256 `c3e083f30a0ed4a6970a807bbb1780b451248b2c1402d0ab80578351f2a2ffb8`
+
+Manual test on a Windows machine before tagging a release:
+
+- [ ] `logic-patcher.exe --help` / `--version`; `inspect` a real
+      `.logic` file; patch a copy (check `replaced_output\`); verify.
+- [ ] In-place patch (`--in-place --yes`): original replaced via the
+      Windows atomic-move path, timestamped `.bak` kept alongside.
+- [ ] `logic-patcher-gui.exe` launches (icon in taskbar/Alt-Tab);
+      patch flow on a fixture completes; output dir correct.
+- [ ] Pirate via 5 logo clicks in About: celebration, window grows,
+      **chiptune audibly plays (WinMM path)**; volume/mute work;
+      EXIT returns to About and stops the music.
+- [ ] Pirate via Ctrl+Shift+P: standalone window, no duplicate on
+      re-press; EXIT/Esc closes it and stops the music.
+- [ ] Close the main window with About/Pirate open: app quits fully,
+      no orphaned process in Task Manager.
+
 ## Baseline status (recorded 2026-12-12, pre-refactor)
 
 - `cargo fmt --all -- --check`: clean.
