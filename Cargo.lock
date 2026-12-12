@@ -3457,7 +3457,7 @@ dependencies = [
 
 [[package]]
 name = "logic-patcher-cli"
-version = "2.0.2"
+version = "2.1.0"
 dependencies = [
  "clap",
  "clap_complete",
@@ -3474,7 +3474,7 @@ dependencies = [
 
 [[package]]
 name = "logic-patcher-core"
-version = "2.0.2"
+version = "2.1.0"
 dependencies = [
  "include_dir",
  "memchr",
@@ -3487,7 +3487,7 @@ dependencies = [
 
 [[package]]
 name = "logic-patcher-gui"
-version = "2.0.2"
+version = "2.1.0"
 dependencies = [
  "gpui-ce",
  "gpui_ce_platform",
