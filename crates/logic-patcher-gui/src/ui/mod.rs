@@ -15,9 +15,9 @@ pub(crate) use crate::worker::{spawn_extract_job, spawn_patch_job};
 pub(crate) use gpui::LinuxWindowBackground;
 pub(crate) use gpui::prelude::FluentBuilder;
 pub(crate) use gpui::{
-    App, AppContext, Bounds, ClipboardItem, Context, ExternalPaths, FocusHandle, Focusable,
-    FontFallbacks, FontWeight, InteractiveElement, IntoElement, KeyDownEvent, MouseButton,
-    ParentElement, Pixels, Render, ResizeEdge, ScrollHandle, SharedString,
+    AnyWindowHandle, App, AppContext, Bounds, ClipboardItem, Context, ExternalPaths, FocusHandle,
+    Focusable, FontFallbacks, FontWeight, InteractiveElement, IntoElement, KeyDownEvent,
+    MouseButton, ParentElement, Pixels, Render, ResizeEdge, ScrollHandle, SharedString,
     StatefulInteractiveElement, Styled, TextRun, TitlebarOptions, Window, WindowBounds,
     WindowDecorations, WindowOptions, div, px, relative, size,
 };
@@ -37,7 +37,7 @@ mod log;
 mod tabs;
 mod titlebar;
 
-use about::open_about_window_for;
+use about::{open_about_window_for, open_pirate_window_for};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ActiveField {
@@ -290,10 +290,10 @@ impl PatcherView {
             && event.keystroke.modifiers.shift
             && event.keystroke.key.as_str() == "p"
         {
-            // Hidden shortcut (no visible affordance anywhere): opens About
-            // directly in its hidden mode for this window only.
-            crate::pirate::set_active(true);
-            open_about_window_for(self.accent_theme, true, window, cx);
+            // Hidden shortcut (no visible affordance anywhere): opens the
+            // standalone Pirate window directly — the About window is
+            // skipped entirely on this path.
+            open_pirate_window_for(self.accent_theme, window, cx);
             return;
         }
 

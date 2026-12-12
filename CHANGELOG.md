@@ -3,6 +3,25 @@
 All notable changes to logic-patcher are recorded here. Dates follow the
 release tag dates.
 
+## Unreleased
+
+### Fixed
+
+- Pirate Mode's chiptune was silent on Linux stacks where the ALSA
+  plugin rejects hand-driven playback (PipeWire: `snd_pcm_writei` fails
+  with EINVAL and a manual `snd_pcm_mmap_begin` reports zero available
+  frames forever). Playback now goes through `snd_pcm_mmap_writei` —
+  the same helper `aplay --mmap` uses — falling back to
+  `snd_pcm_writei` on devices without mmap.
+- Closing the main patcher window now closes the whole app with it:
+  About and Pirate windows no longer stay open (with the music playing)
+  after the main window is closed.
+- The hidden Pirate shortcut (Ctrl+Shift+P) now opens the Pirate
+  window directly as a standalone window, skipping the About window
+  entirely; its EXIT button closes the window instead of returning to
+  an About page. Pressing the shortcut inside About likewise goes
+  straight to the standalone Pirate window.
+
 ## 2.0.2 - 2026-12-11
 
 ### Removed

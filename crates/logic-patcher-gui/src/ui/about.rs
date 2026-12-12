@@ -13,6 +13,13 @@ pub(super) struct AboutView {
     accent_theme: AccentTheme,
     pub(super) focus_handle: FocusHandle,
     mode: AboutMode,
+    /// True only for the standalone Pirate window opened by the hidden
+    /// shortcut: it has no About page underneath, so EXIT closes it
+    /// instead of reverting to Normal mode.
+    standalone_pirate: bool,
+    /// Whether this view engaged Pirate Mode (and so owes a matching
+    /// `pirate::disengage()` — see pirate.rs engage/disengage).
+    pirate_engaged: bool,
     pirate_resized: bool,
     pirate_epoch: std::time::Instant,
     logo_clicks: u32,
@@ -38,6 +45,7 @@ impl AboutView {
     pub(super) fn new(
         accent_theme: AccentTheme,
         pirate_initial: bool,
+        standalone_pirate: bool,
         cx: &mut Context<Self>,
     ) -> Self {
         // Gentle animation ticker for waves/parrot/unlock coins; only
@@ -62,7 +70,7 @@ impl AboutView {
         .detach();
 
         if pirate_initial {
-            crate::pirate::set_active(true);
+            crate::pirate::engage();
             crate::pirate::play_theme(0.8);
         }
         let now = std::time::Instant::now();
@@ -74,6 +82,8 @@ impl AboutView {
             } else {
                 AboutMode::Normal
             },
+            standalone_pirate,
+            pirate_engaged: pirate_initial,
             pirate_resized: pirate_initial,
             pirate_epoch: now,
             logo_clicks: 0,
@@ -104,7 +114,10 @@ impl AboutView {
         if self.mode != AboutMode::Normal {
             return;
         }
-        crate::pirate::set_active(true);
+        if !self.pirate_engaged {
+            self.pirate_engaged = true;
+            crate::pirate::engage();
+        }
         self.mode = AboutMode::Unlocking;
         self.unlock_start = std::time::Instant::now();
         self.pirate_epoch = self.unlock_start;
@@ -159,10 +172,13 @@ impl AboutView {
 
 impl Drop for AboutView {
     fn drop(&mut self) {
-        // Closing the About window always silences the chiptune and
-        // deactivates the hidden mode for the main window's status line.
-        crate::pirate::set_active(false);
-        crate::pirate::stop_theme();
+        // Only a view that engaged Pirate Mode owes a disengage; the
+        // last one out silences the chiptune and deactivates the hidden
+        // mode for the main window's status line. A plain About window
+        // closing must never stop a Pirate window still on screen.
+        if self.pirate_engaged {
+            crate::pirate::disengage();
+        }
     }
 }
 
@@ -814,11 +830,20 @@ impl AboutView {
                             .text_color(gpui::rgb(0x2a1c12))
                             .cursor_pointer()
                             .on_click(cx.listener(|this, _, window, cx| {
+                                if this.standalone_pirate {
+                                    // Shortcut-opened window: there is no
+                                    // About page underneath, so EXIT closes
+                                    // the window (Drop disengages/stops).
+                                    window.remove_window();
+                                    return;
+                                }
                                 this.mode = AboutMode::Normal;
                                 this.pirate_resized = false;
                                 this.volume_dragging = false;
-                                crate::pirate::set_active(false);
-                                crate::pirate::stop_theme();
+                                if this.pirate_engaged {
+                                    this.pirate_engaged = false;
+                                    crate::pirate::disengage();
+                                }
                                 window.resize(size(px(400.0), px(225.0)));
                                 cx.notify();
                             }))
@@ -865,8 +890,14 @@ impl Render for AboutView {
                 if key == "escape" {
                     window.remove_window();
                 } else if (mods.control || mods.platform) && mods.shift && key == "p" {
-                    this.begin_unlock();
-                    cx.notify();
+                    // Shortcut: skip the About window entirely — open the
+                    // standalone Pirate window and close this one. This
+                    // About view never engaged Pirate Mode, so its Drop
+                    // cannot stop the new window's chiptune.
+                    let accent = this.accent_theme;
+                    let bounds = about_bounds(window, true);
+                    open_pirate_window_with_bounds(accent, bounds, cx);
+                    window.remove_window();
                 }
             }))
             .flex()
@@ -1061,20 +1092,58 @@ pub(super) fn open_about_window_for(
     cx: &mut App,
 ) {
     let bounds = about_bounds(window, pirate_initial);
-    open_about_window(accent_theme, pirate_initial, bounds, cx);
+    let _ = open_about_window(accent_theme, pirate_initial, false, bounds, cx);
+}
+
+/// The standalone Pirate window handle, so pressing the hidden shortcut
+/// again raises the existing window instead of stacking duplicates.
+static STANDALONE_PIRATE: std::sync::Mutex<Option<AnyWindowHandle>> = std::sync::Mutex::new(None);
+
+/// Open the Pirate easter egg directly (hidden-shortcut entry point).
+/// The About window is skipped entirely: no About page exists in this
+/// window at any point, and EXIT closes it.
+pub(super) fn open_pirate_window_for(accent_theme: AccentTheme, window: &Window, cx: &mut App) {
+    let bounds = about_bounds(window, true);
+    open_pirate_window_with_bounds(accent_theme, bounds, cx);
+}
+
+pub(super) fn open_pirate_window_with_bounds(
+    accent_theme: AccentTheme,
+    bounds: Bounds<Pixels>,
+    cx: &mut App,
+) {
+    {
+        let mut slot = STANDALONE_PIRATE.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(handle) = *slot {
+            if cx.windows().contains(&handle) {
+                let _ = handle.update(cx, |_, window, _| window.activate());
+                return;
+            }
+            *slot = None;
+        }
+    }
+    let opened = open_about_window(accent_theme, true, true, bounds, cx);
+    let mut slot = STANDALONE_PIRATE.lock().unwrap_or_else(|e| e.into_inner());
+    *slot = opened;
 }
 
 fn open_about_window(
     accent_theme: AccentTheme,
     pirate_initial: bool,
+    standalone_pirate: bool,
     bounds: Bounds<Pixels>,
     cx: &mut App,
-) {
-    let _ = cx.open_window(
+) -> Option<AnyWindowHandle> {
+    let title = if standalone_pirate {
+        "Captain's Patcher"
+    } else {
+        "About Logic Patcher"
+    };
+    let handle = cx.open_window(
         WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(bounds)),
             titlebar: Some(TitlebarOptions {
-                title: Some("About Logic Patcher".into()),
+                title: Some(title.into()),
                 appears_transparent: true,
                 ..Default::default()
             }),
@@ -1088,7 +1157,8 @@ fn open_about_window(
             ..Default::default()
         },
         |window, cx| {
-            let view = cx.new(|cx| AboutView::new(accent_theme, pirate_initial, cx));
+            let view =
+                cx.new(|cx| AboutView::new(accent_theme, pirate_initial, standalone_pirate, cx));
             let focus_handle = view.read(cx).focus_handle.clone();
             window.focus(&focus_handle, cx);
             // Raise above the main window instead of opening behind it.
@@ -1096,4 +1166,5 @@ fn open_about_window(
             view
         },
     );
+    handle.ok().map(Into::into)
 }
