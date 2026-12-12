@@ -1,185 +1,29 @@
-use crate::args::ExitCode;
-use indicatif::{ProgressBar, ProgressStyle};
-use logic_patcher_core::{
-    CancelToken, Event, FolderConfig, StudentIdentity, Summary,
-    app::{PatchConfig, PatchOptions, PatchSource},
-};
+//! Pure formatting for CLI output: events, summaries, JSON.
+//!
+//! Nothing here prints or touches the process; `main.rs` (and the
+//! progress callback in `patch.rs`) decide what reaches the terminal.
+
+use logic_patcher_core::{Event, Summary};
 use owo_colors::OwoColorize;
 use serde::{Deserialize, Serialize};
-use std::io::{IsTerminal, Write};
-use std::path::{Path, PathBuf};
-use std::process::{Command as ProcessCommand, Stdio};
-use std::sync::{Arc, Mutex};
-use std::time::Instant;
 
+/// JSON summary object emitted by `--json` and `--post-hook`.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct JsonSummary {
+    /// Files changed.
     pub changed: usize,
+    /// Total files.
     pub total: usize,
+    /// Files skipped.
     pub skipped: usize,
+    /// Files that errored.
     pub errors: usize,
+    /// Elapsed milliseconds.
     pub elapsed_ms: u64,
 }
 
-pub fn run(args: &crate::args::Args) -> Result<Summary, ExitCode> {
-    let args = args.clone();
-    args.validate()?;
-
-    let name = args.name.clone().ok_or_else(|| {
-        eprintln!("error: --name is required");
-        ExitCode::Usage
-    })?;
-    let roll = args.roll.clone().ok_or_else(|| {
-        eprintln!("error: --roll is required");
-        ExitCode::Usage
-    })?;
-
-    let identity = StudentIdentity::new(name, roll);
-    identity.validate().map_err(|e| {
-        eprintln!("error: {e}");
-        ExitCode::Error
-    })?;
-
-    let folder = args.folder.as_deref().map(expand_tilde);
-    let source = if let Some(folder) = folder {
-        PatchSource::Folder {
-            path: folder,
-            config: FolderConfig {
-                recursive: args.recursive(),
-                follow_symlinks: args.follow_symlinks,
-            },
-        }
-    } else {
-        PatchSource::Files(args.files.iter().map(|path| expand_tilde(path)).collect())
-    };
-
-    let start = Instant::now();
-    let json_results = Arc::new(Mutex::new(Vec::new()));
-    let json_enabled = args.json;
-    let quiet = args.quiet;
-    let show_progress = !json_enabled && !quiet && std::io::stderr().is_terminal();
-    let progress_bar: Arc<Mutex<Option<ProgressBar>>> = Arc::new(Mutex::new(None));
-    let output_dir = expand_tilde(&args.output);
-    let cancel = CancelToken::default();
-    let interrupt_cancel = cancel.clone();
-    ctrlc::set_handler(move || interrupt_cancel.cancel()).map_err(|error| {
-        eprintln!("error: failed to install interrupt handler: {error}");
-        ExitCode::Error
-    })?;
-
-    let config = PatchConfig {
-        identity,
-        source,
-        output_dir: output_dir.clone(),
-        options: PatchOptions {
-            parallel: args.parallel(),
-            workers: Some(args.jobs),
-            dry_run: args.dry_run,
-            preserve_structure: args.preserve_structure,
-            in_place: args.in_place,
-            backup_dir: args.backup_dir.clone(),
-            force: args.yes,
-        },
-        cancel,
-        on_event: Some({
-            let json_results = json_results.clone();
-            let progress_bar = progress_bar.clone();
-            Box::new(move |e| {
-                if json_enabled {
-                    json_results
-                        .lock()
-                        .unwrap_or_else(|poison| poison.into_inner())
-                        .push(event_to_json(e));
-                    return;
-                }
-                if show_progress {
-                    let mut guard = progress_bar.lock().unwrap_or_else(|p| p.into_inner());
-                    match &e {
-                        Event::Started { total_files } => {
-                            let pb = ProgressBar::new(*total_files as u64);
-                            pb.set_style(
-                                ProgressStyle::with_template(
-                                    "{spinner:.cyan} [{bar:30.cyan/blue}] {pos}/{len} ({eta})",
-                                )
-                                .unwrap_or_else(|_| ProgressStyle::default_bar())
-                                .progress_chars("#>-"),
-                            );
-                            *guard = Some(pb);
-                        }
-                        Event::Progress { completed, .. } => {
-                            if let Some(pb) = guard.as_ref() {
-                                pb.set_position(*completed as u64);
-                            }
-                        }
-                        Event::Finished { .. } => {
-                            if let Some(pb) = guard.take() {
-                                pb.finish_and_clear();
-                            }
-                        }
-                        Event::FilePatched { .. }
-                        | Event::FileSkipped { .. }
-                        | Event::FileError { .. } => {
-                            if let Some(pb) = guard.as_ref() {
-                                pb.println(format_event(&e));
-                                return;
-                            }
-                        }
-                        _ => {}
-                    }
-                }
-                if !quiet && !matches!(e, Event::Progress { .. } | Event::BytesProgress { .. }) {
-                    print_event(&e);
-                }
-            })
-        }),
-    };
-
-    let result = logic_patcher_core::app::run_patch(config).map_err(|e| {
-        eprintln!("error: {e}");
-        ExitCode::Error
-    })?;
-
-    let elapsed = start.elapsed().as_millis() as u64;
-
-    if args.json {
-        let results = json_results
-            .lock()
-            .unwrap_or_else(|p| p.into_inner())
-            .clone();
-        print_json_summary(&result.summary, elapsed, &results);
-    } else if !args.quiet {
-        print_final_summary(&result.summary, elapsed);
-    }
-
-    if let Some(hook_cmd) = &args.post_hook
-        && let Err(err) = run_post_hook(hook_cmd, &result.summary, elapsed)
-    {
-        eprintln!("warning: post-hook failed: {err}");
-    }
-
-    determine_exit_code(&result.summary)
-}
-
-fn expand_tilde(path: &Path) -> PathBuf {
-    let original = path;
-    let Some(path) = original.to_str() else {
-        return original.to_path_buf();
-    };
-    let Some(rest) = path.strip_prefix('~') else {
-        return PathBuf::from(path);
-    };
-    if !rest.is_empty() && !rest.starts_with('/') {
-        return PathBuf::from(path);
-    }
-
-    let home = std::env::var_os("HOME").or_else(|| std::env::var_os("USERPROFILE"));
-    match home {
-        Some(home) => PathBuf::from(home).join(rest.trim_start_matches('/')),
-        None => PathBuf::from(path),
-    }
-}
-
-fn event_to_json(event: Event) -> serde_json::Value {
+/// Convert a pipeline event to its JSON representation.
+pub fn event_to_json(event: Event) -> serde_json::Value {
     match event {
         Event::Started { total_files } => serde_json::json!({
             "type": "started",
@@ -204,6 +48,16 @@ fn event_to_json(event: Event) -> serde_json::Value {
                 "roll": identity.roll
             })
         }
+        Event::IdentityLabels {
+            path,
+            patched_labels,
+            nested_labels,
+        } => serde_json::json!({
+            "type": "identity_labels",
+            "path": path,
+            "patched_labels": patched_labels,
+            "nested_labels": nested_labels
+        }),
         Event::FileSkipped { path, reason } => serde_json::json!({
             "type": "file_skipped",
             "path": path,
@@ -228,11 +82,12 @@ fn event_to_json(event: Event) -> serde_json::Value {
     }
 }
 
-fn format_event(event: &Event) -> String {
+/// Format one event as a colored log line.
+pub fn format_event(event: &Event) -> String {
     let line = event.as_log_line();
     match event {
         Event::FilePatched { .. } => format!("{}", line.green()),
-        Event::FileSkipped { .. } => format!("{}", line.yellow()),
+        Event::FileSkipped { .. } | Event::IdentityLabels { .. } => format!("{}", line.yellow()),
         Event::FileError { .. } => format!("{}", line.red()),
         Event::Started { .. } | Event::Progress { .. } | Event::Finished { .. } => {
             format!("{}", line.blue())
@@ -241,58 +96,31 @@ fn format_event(event: &Event) -> String {
     }
 }
 
-fn print_event(event: &Event) {
-    println!("{}", format_event(event));
-}
-
-fn run_post_hook(cmd: &str, summary: &Summary, elapsed_ms: u64) -> Result<(), String> {
-    let payload = serde_json::to_string(&JsonSummary {
-        changed: summary.changed,
-        total: summary.total,
-        skipped: summary.skipped,
-        errors: summary.errors,
-        elapsed_ms,
-    })
-    .map_err(|e| e.to_string())?;
-
-    let mut child = if cfg!(windows) {
-        ProcessCommand::new("cmd")
-            .args(["/C", cmd])
-            .stdin(Stdio::piped())
-            .spawn()
-    } else {
-        ProcessCommand::new("sh")
-            .args(["-c", cmd])
-            .stdin(Stdio::piped())
-            .spawn()
-    }
-    .map_err(|e| e.to_string())?;
-
-    if let Some(mut stdin) = child.stdin.take() {
-        let _ = stdin.write_all(payload.as_bytes());
-    }
-
-    let status = child.wait().map_err(|e| e.to_string())?;
-    if !status.success() {
-        return Err(format!("exited with status {status}"));
-    }
-    Ok(())
-}
-
-fn print_final_summary(summary: &Summary, elapsed_ms: u64) {
-    println!();
-    println!(
+/// Format the human-readable final summary (one or two lines, no
+/// leading blank line; the caller prints the blank line).
+pub fn format_final_summary(summary: &Summary, elapsed_ms: u64) -> String {
+    let mut text = format!(
         "{} {} file(s) in {}ms",
         "Done.".green().bold(),
         summary.changed,
         elapsed_ms
     );
     if summary.errors > 0 {
-        println!("{} {} error(s)", "Errors:".red(), summary.errors);
+        text.push_str(&format!(
+            "\n{} {} error(s)",
+            "Errors:".red(),
+            summary.errors
+        ));
     }
+    text
 }
 
-fn print_json_summary(summary: &Summary, elapsed_ms: u64, results: &[serde_json::Value]) {
+/// Format the `--json` summary document (summary + per-event records).
+pub fn format_json_summary(
+    summary: &Summary,
+    elapsed_ms: u64,
+    results: &[serde_json::Value],
+) -> Result<String, serde_json::Error> {
     let json = serde_json::json!({
         "summary": JsonSummary {
             changed: summary.changed,
@@ -303,20 +131,7 @@ fn print_json_summary(summary: &Summary, elapsed_ms: u64, results: &[serde_json:
         },
         "files": results,
     });
-    match serde_json::to_string_pretty(&json) {
-        Ok(text) => println!("{text}"),
-        Err(err) => eprintln!("error: failed to serialize JSON summary: {err}"),
-    }
-}
-
-fn determine_exit_code(summary: &Summary) -> Result<Summary, ExitCode> {
-    if summary.total == 0 {
-        Err(ExitCode::NoFiles)
-    } else if summary.errors > 0 {
-        Err(ExitCode::Error)
-    } else {
-        Ok(summary.clone())
-    }
+    serde_json::to_string_pretty(&json)
 }
 
 #[cfg(test)]
@@ -341,5 +156,19 @@ mod tests {
         assert_eq!(json["output"], "/out/sub/a.logic");
         assert_eq!(json["name"], "Jane");
         assert_eq!(json["roll"], "R1");
+    }
+
+    #[test]
+    fn final_summary_includes_error_line_only_when_errors() {
+        let mut clean = Summary::default();
+        clean.total = 2;
+        clean.changed = 1;
+        clean.skipped = 1;
+        assert!(!format_final_summary(&clean, 3).contains("error(s)"));
+
+        let mut failing = clean.clone();
+        failing.errors = 2;
+        let text = format_final_summary(&failing, 3);
+        assert!(text.contains("2 error(s)"), "unexpected summary: {text}");
     }
 }

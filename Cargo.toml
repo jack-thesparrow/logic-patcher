@@ -8,11 +8,14 @@ members = [
 exclude = ["fuzz"]
 
 [workspace.package]
-version = "2.0.2"
+version = "2.1.0"
 edition = "2024"
 # The true floor: gpui-ce 0.3 requires Rust 1.95. Keep this honest — bump
 # only when a dependency or language feature actually demands it, and test
 # it in CI (see the msrv job).
+# NOTE: Cargo.lock pins parlance 0.1.1 (rust-version 1.88). parlance 0.1.2
+# declares 1.96 and would silently break this floor via gpui's text stack;
+# do not `cargo update -p parlance` past 0.1.1 without bumping the floor.
 rust-version = "1.95"
 description = "Binary patcher for .logic Java-serialized student identity files"
 license = "MIT"
@@ -21,10 +24,13 @@ homepage = "https://github.com/jack-thesparrow/logic-patcher"
 
 [workspace.lints.rust]
 # `deny` (not `forbid`) so a single module can locally allow it with a
-# justification: core's one MoveFileExW block, pirate.rs's audio FFI.
+# justification: core's one MoveFileExW block, the GUI pirate audio FFI.
 unsafe_code = "deny"
 # NOTE: crates that legitimately need unsafe (core's one documented block,
 # the GUI's OS FFI) declare their own [lints.rust] instead of opting in.
+
+[workspace.lints.clippy]
+all = "deny"
 
 [profile.release]
 lto = "thin"

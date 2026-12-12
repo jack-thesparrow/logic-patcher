@@ -12,21 +12,42 @@ use std::path::{Path, PathBuf};
 use tempfile::NamedTempFile;
 
 /// Errors from the fsio layer that are not plain `io::Error`s.
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug)]
 #[non_exhaustive]
 pub enum FsioError {
     /// Atomic replacement of the destination failed.
-    #[error("atomic replace failed: {0}")]
     AtomicReplace(std::io::Error),
 
     /// Input file exceeds the maximum supported size.
-    #[error("file too large: {size} bytes (limit {limit} bytes): {path}", limit = MAX_INPUT_BYTES, path = path.display())]
     TooLarge {
         /// Path of the oversized file.
         path: PathBuf,
         /// Actual size in bytes.
         size: u64,
     },
+}
+
+impl std::fmt::Display for FsioError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            FsioError::AtomicReplace(e) => write!(f, "atomic replace failed: {e}"),
+            FsioError::TooLarge { path, size } => write!(
+                f,
+                "file too large: {size} bytes (limit {} bytes): {}",
+                MAX_INPUT_BYTES,
+                path.display()
+            ),
+        }
+    }
+}
+
+impl std::error::Error for FsioError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            FsioError::AtomicReplace(e) => Some(e),
+            FsioError::TooLarge { .. } => None,
+        }
+    }
 }
 
 /// Ensure a directory exists, creating parents as needed.

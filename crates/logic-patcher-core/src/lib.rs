@@ -11,7 +11,7 @@
 //! - **Source abstraction** (`source`): Folder scanning or explicit file lists
 //! - **Pipeline** (`pipeline`): Batch processing with progress events
 //! - **Atomic I/O** (`fsio`): Safe file reads/writes
-//! - **Error handling** (`error`): Unified error type with `thiserror`
+//! - **Error handling** (`error`): Unified manually-implemented error types (`Display` + `std::error::Error`)
 //!
 //! # Example
 //!
@@ -61,15 +61,18 @@ pub use app::{
 pub use error::{Error, Result};
 pub use event::Event;
 pub use format::{
-    ANCHOR_PREFIX, MIN_POST_ANCHOR, PREFIX_LEN, ParseError, ParsedStudentIdentity, PatchError,
-    STRICT_ANCHOR, STRICT_ANCHOR_LEN, TC_ARRAY, TC_CLASS, TC_CLASSDESC, TC_ENDBLOCKDATA, TC_ENUM,
-    TC_LONGSTRING, TC_NULL, TC_OBJECT, TC_PROXYCLASSDESC, TC_REFERENCE, TC_STRING,
-    check_payload_bounds, find_anchor_strict, patch, payload_len, read_student_identity,
-    validate_tc_string,
+    ANCHOR_PREFIX, IdentityLabelInfo, MIN_POST_ANCHOR, PREFIX_LEN, ParseError,
+    ParsedStudentIdentity, PatchError, STRICT_ANCHOR, STRICT_ANCHOR_LEN, SemanticError,
+    SemanticScan, TC_ARRAY, TC_CLASS, TC_CLASSDESC, TC_ENDBLOCKDATA, TC_ENUM, TC_LONGSTRING,
+    TC_NULL, TC_OBJECT, TC_PROXYCLASSDESC, TC_REFERENCE, TC_STRING, check_payload_bounds,
+    find_anchor_strict, find_identity_labels, patch, patch_semantic, payload_len,
+    read_student_identity, validate_tc_string,
 };
 pub use fsio::{FsioError, MAX_INPUT_BYTES, atomic_write, ensure_dir, read_binary};
 pub use identity::{IdentityError, StudentIdentity, extract_identity};
-pub use mutf8::{DecodeError, MAX_UTF_LEN, byte_len, decode, encode, encode_checked};
+pub use mutf8::{
+    DecodeError, MAX_UTF_LEN, byte_len, decode, encode, encode_checked, encode_unbounded,
+};
 pub use naming::{NamingError, unique_destinations};
 pub use outcome::{FileOutcome, OutcomeSummary, SkipReason};
 pub use pipeline::{CancelToken, InPlaceConfig, Pipeline, PipelineError, Summary, default_workers};

@@ -56,28 +56,61 @@ pub fn read_student_identity(data: &[u8]) -> Result<ParsedStudentIdentity, Parse
 }
 
 /// Errors that can occur while parsing the student identity.
-#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum ParseError {
     /// The anchor sequence was not found in the file.
-    #[error("anchor sequence not found in file")]
     AnchorNotFound,
 
     /// Anchor found but TC_STRING tag missing or invalid.
-    #[error("anchor found but TC_STRING tag missing or invalid")]
     MissingOrInvalidTag,
 
     /// Payload length exceeds file bounds or the 65,535 limit.
-    #[error("payload length exceeds file bounds or 65_535 limit")]
     PayloadOutOfBounds,
 
     /// Modified UTF-8 decode failed.
-    #[error("modified UTF-8 decode failed: {0}")]
-    DecodeError(#[from] DecodeError),
+    DecodeError(DecodeError),
 
     /// The decoded string doesn't match the expected "name roll" format.
-    #[error("invalid identity format: {0}")]
     InvalidFormat(String),
+
+    /// The decoded string failed identity validation (see
+    /// `crate::identity::IdentityError`); kept typed rather than flattened
+    /// to a message.
+    Identity(crate::identity::IdentityError),
+}
+
+impl std::fmt::Display for ParseError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            ParseError::AnchorNotFound => write!(f, "anchor sequence not found in file"),
+            ParseError::MissingOrInvalidTag => {
+                write!(f, "anchor found but TC_STRING tag missing or invalid")
+            }
+            ParseError::PayloadOutOfBounds => {
+                write!(f, "payload length exceeds file bounds or 65_535 limit")
+            }
+            ParseError::DecodeError(e) => write!(f, "modified UTF-8 decode failed: {e}"),
+            ParseError::InvalidFormat(s) => write!(f, "invalid identity format: {s}"),
+            ParseError::Identity(e) => write!(f, "invalid identity format: {e}"),
+        }
+    }
+}
+
+impl std::error::Error for ParseError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            ParseError::DecodeError(e) => Some(e),
+            ParseError::Identity(e) => Some(e),
+            _ => None,
+        }
+    }
+}
+
+impl From<DecodeError> for ParseError {
+    fn from(e: DecodeError) -> Self {
+        ParseError::DecodeError(e)
+    }
 }
 
 #[cfg(test)]

@@ -3,7 +3,10 @@
 //! The raw string from the `.logic` file has the format "name roll" (space-separated).
 //! This module provides a typed `StudentIdentity` struct with validation.
 
-use crate::format::{ParseError, ParsedStudentIdentity as ParsedIdentity, read_student_identity};
+use crate::format::{
+    ParseError, ParsedStudentIdentity as ParsedIdentity, find_identity_labels,
+    read_student_identity,
+};
 use crate::mutf8::encode_checked;
 use std::fmt;
 
@@ -72,32 +75,57 @@ impl fmt::Display for StudentIdentity {
 }
 
 /// Errors that can occur when working with student identities.
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum IdentityError {
     /// The raw string must contain exactly one space separating name and roll.
-    #[error("identity string must contain name and roll separated by space: {0}")]
     InvalidFormat(String),
 
     /// The name component cannot be empty.
-    #[error("name cannot be empty")]
     EmptyName,
 
     /// The roll component cannot be empty.
-    #[error("roll cannot be empty")]
     EmptyRoll,
 
     /// The encoded length exceeds the 65,535-byte writeUTF limit.
-    #[error("encoded length exceeds 65535 bytes")]
     TooLong,
 }
 
+impl std::fmt::Display for IdentityError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            IdentityError::InvalidFormat(raw) => write!(
+                f,
+                "identity string must contain name and roll separated by space: {raw}"
+            ),
+            IdentityError::EmptyName => write!(f, "name cannot be empty"),
+            IdentityError::EmptyRoll => write!(f, "roll cannot be empty"),
+            IdentityError::TooLong => write!(f, "encoded length exceeds 65535 bytes"),
+        }
+    }
+}
+
+impl std::error::Error for IdentityError {}
+
 /// Extract a `StudentIdentity` directly from file bytes.
 ///
-/// Convenience function that combines `read_student_identity` and `StudentIdentity::from_parsed`.
+/// Semantic-first: when the stream parses, the first top-level
+/// `LogicLabelId` text (the simulator’s own choice) is used; otherwise
+/// the anchor scan (`read_student_identity`) is the fallback.
 pub fn extract_identity(data: &[u8]) -> Result<StudentIdentity, ParseError> {
+    if let Ok(scan) = find_identity_labels(data)
+        && let Some(raw) = scan.first_text()
+    {
+        let parsed = ParsedIdentity {
+            raw: raw.to_string(),
+            tag_offset: 0,
+            payload_start: 0,
+            payload_len: 0,
+        };
+        return StudentIdentity::from_parsed(&parsed).map_err(ParseError::Identity);
+    }
     let parsed = read_student_identity(data)?;
-    StudentIdentity::from_parsed(&parsed).map_err(|e| ParseError::InvalidFormat(e.to_string()))
+    StudentIdentity::from_parsed(&parsed).map_err(ParseError::Identity)
 }
 
 #[cfg(test)]

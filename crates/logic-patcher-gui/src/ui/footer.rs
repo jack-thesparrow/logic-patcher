@@ -162,7 +162,9 @@ impl PatcherView {
                                         ActiveTab::InspectVerify => {
                                             this.verify_selected_or_pick(cx)
                                         }
-                                        ActiveTab::Extract => this.start_extract_and_patch(cx),
+                                        ActiveTab::Extract => {
+                                            ExtractTabView::start_extract_and_patch(this, cx)
+                                        }
                                     }
                                 }
                             }))

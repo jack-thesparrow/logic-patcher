@@ -38,8 +38,6 @@
 //! - Rejects malformed continuation bytes
 //! - Rejects unpaired surrogates
 
-use thiserror::Error;
-
 /// Maximum byte length of a `writeUTF` payload (65,535).
 pub const MAX_UTF_LEN: usize = u16::MAX as usize;
 
@@ -106,6 +104,40 @@ pub fn encode_checked(s: &str) -> Option<Vec<u8>> {
         }
     }
     Some(out)
+}
+
+/// Encode a string as MUTF-8 without the 65,535-byte `writeUTF` limit.
+///
+/// This is for `TC_LONGSTRING` tokens, whose 8-byte length prefix has no
+/// such cap. Callers that emit `TC_STRING` must check [`byte_len`] first
+/// (see `encode_checked`).
+#[must_use]
+pub fn encode_unbounded(s: &str) -> Vec<u8> {
+    let mut out = Vec::new();
+    for ch in s.chars() {
+        let cp = ch as u32;
+        match cp {
+            0 => out.extend_from_slice(&[0xC0, 0x80]),
+            cp if cp < 0x80 => out.push(cp as u8),
+            cp if cp < 0x800 => {
+                out.push(0xC0 | (cp >> 6) as u8);
+                out.push(0x80 | (cp & 0x3F) as u8);
+            }
+            cp if cp < 0x10000 => {
+                out.push(0xE0 | (cp >> 12) as u8);
+                out.push(0x80 | ((cp >> 6) & 0x3F) as u8);
+                out.push(0x80 | (cp & 0x3F) as u8);
+            }
+            _ => {
+                let v = cp - 0x1_0000;
+                let hi = 0xD800 + (v >> 10) as u16;
+                let lo = 0xDC00 + (v & 0x3FF) as u16;
+                push_three(&mut out, hi as u32);
+                push_three(&mut out, lo as u32);
+            }
+        }
+    }
+    out
 }
 
 fn push_three(out: &mut Vec<u8>, cp: u32) {
@@ -196,18 +228,16 @@ pub fn decode(bytes: &[u8]) -> Result<String, DecodeError> {
 }
 
 /// Errors that can occur during MUTF-8 decoding.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Error)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum DecodeError {
     /// The byte sequence ended in the middle of a multi-byte character.
-    #[error("truncated sequence at byte {at}")]
     Truncated {
         /// Byte offset where the sequence was cut short.
         at: usize,
     },
 
     /// A continuation byte was missing or had the wrong format.
-    #[error("bad continuation byte at {at}")]
     BadContinuation {
         /// Byte offset of the malformed continuation byte.
         at: usize,
@@ -215,7 +245,6 @@ pub enum DecodeError {
 
     /// A 4-byte UTF-8 lead byte (0xF0–0xFF) was encountered.
     /// These are not valid in modified UTF-8.
-    #[error("four-byte form {byte:02X} at byte {at} (not valid in modified UTF-8)")]
     FourByteForm {
         /// Byte offset of the invalid lead byte.
         at: usize,
@@ -225,12 +254,29 @@ pub enum DecodeError {
 
     /// The decoded code point is not a valid Unicode scalar value
     /// (e.g., an unpaired surrogate).
-    #[error("invalid code point at byte {at}")]
     InvalidCodePoint {
         /// Byte offset where decoding failed.
         at: usize,
     },
 }
+
+impl std::fmt::Display for DecodeError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            DecodeError::Truncated { at } => write!(f, "truncated sequence at byte {at}"),
+            DecodeError::BadContinuation { at } => write!(f, "bad continuation byte at {at}"),
+            DecodeError::FourByteForm { at, byte } => write!(
+                f,
+                "four-byte form {byte:02X} at byte {at} (not valid in modified UTF-8)"
+            ),
+            DecodeError::InvalidCodePoint { at } => {
+                write!(f, "invalid code point at byte {at}")
+            }
+        }
+    }
+}
+
+impl std::error::Error for DecodeError {}
 
 #[cfg(test)]
 mod tests {

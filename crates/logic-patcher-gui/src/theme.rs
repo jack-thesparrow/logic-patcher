@@ -2,7 +2,7 @@
 //! with Material You-inspired tonal accent themes (Blue, Purple, Green).
 
 use crate::state::LogKind;
-use gpui::{Rgba, WindowAppearance, rgb};
+use gpui::{Font, FontFallbacks, FontWeight, Rgba, WindowAppearance, rgb};
 
 /// Selectable Material You-inspired accent palette.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -168,6 +168,38 @@ impl ThemeColors {
             LogKind::Header => self.log_header,
         }
     }
+}
+
+/// Monospaced font at the given weight (log lines, pirate art text).
+pub(crate) fn mono_font(weight: FontWeight) -> Font {
+    let mut font = gpui::font("DejaVu Sans Mono");
+    font.weight = weight;
+    font
+}
+
+/// Default UI text font with emoji fallbacks.
+pub(crate) fn text_input_font() -> Font {
+    let mut font = gpui::font(".SystemUIFont");
+    font.fallbacks = Some(FontFallbacks::from_fonts(vec![
+        "Noto Color Emoji".to_owned(),
+        "Segoe UI Emoji".to_owned(),
+    ]));
+    font
+}
+
+/// Color-emoji font used as the *primary* family for emoji graphemes.
+///
+/// As a fallback this font loses shaping to monochrome symbol fonts that
+/// also cover pictographs (DejaVu Sans covers U+1F600..U+1F623, for
+/// example), which is what made emoji render whitewashed. Making it primary
+/// for emoji graphemes guarantees the color glyphs are picked.
+pub(crate) fn emoji_font() -> Font {
+    let mut font = gpui::font("Noto Color Emoji");
+    font.fallbacks = Some(FontFallbacks::from_fonts(vec![
+        "Segoe UI Emoji".to_owned(),
+        "Noto Sans Symbols 2".to_owned(),
+    ]));
+    font
 }
 
 #[cfg(test)]

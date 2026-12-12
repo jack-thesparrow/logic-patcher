@@ -3457,9 +3457,8 @@ dependencies = [
 
 [[package]]
 name = "logic-patcher-cli"
-version = "2.0.2"
+version = "2.1.0"
 dependencies = [
- "anyhow",
  "clap",
  "clap_complete",
  "clap_mangen",
@@ -3475,23 +3474,21 @@ dependencies = [
 
 [[package]]
 name = "logic-patcher-core"
-version = "2.0.2"
+version = "2.1.0"
 dependencies = [
  "include_dir",
  "memchr",
  "rayon",
  "serde",
  "tempfile",
- "thiserror 2.0.21",
  "walkdir",
  "windows-sys 0.59.0",
 ]
 
 [[package]]
 name = "logic-patcher-gui"
-version = "2.0.2"
+version = "2.1.0"
 dependencies = [
- "anyhow",
  "gpui-ce",
  "gpui_ce_platform",
  "libloading",
@@ -4582,9 +4579,9 @@ dependencies = [
 
 [[package]]
 name = "parlance"
-version = "0.1.2"
+version = "0.1.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d4dcf6494b3c3efb17296ea83ed6b0040d857785b2806e66d61ef3f73f5e03ef"
+checksum = "73072a9470554c8e794778acece2312661218aaabb635600957d952cf01c716e"
 
 [[package]]
 name = "parley"

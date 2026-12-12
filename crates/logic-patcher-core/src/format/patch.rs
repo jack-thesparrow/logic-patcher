@@ -8,24 +8,64 @@ use crate::format::tags::TC_STRING;
 use crate::mutf8::{DecodeError, decode, encode_checked};
 
 /// Errors that can occur during patching.
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug)]
 #[non_exhaustive]
 pub enum PatchError {
     /// The payload at the tag offset does not match the expected old string.
-    #[error("payload at tag offset does not match expected string")]
     Mismatch,
 
     /// The new string exceeds the 65,535-byte writeUTF limit.
-    #[error("new string exceeds 65_535-byte writeUTF limit")]
     TooLong,
 
     /// Encoding the new string failed (should not happen if `encode_checked` is used).
-    #[error("encode failed: {0}")]
-    EncodeError(#[from] DecodeError),
+    EncodeError(DecodeError),
 
     /// The tag offset is out of bounds or does not point to a TC_STRING.
-    #[error("tag offset out of bounds or not TC_STRING")]
     InvalidTagOffset,
+
+    /// Semantic patching only: a selected identity label has no string
+    /// payload to rewrite (its `text` field is null).
+    NoIdentityText,
+
+    /// Semantic patching only: the patched stream failed re-parse
+    /// verification, so it was not returned.
+    VerificationFailed,
+}
+
+impl std::fmt::Display for PatchError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            PatchError::Mismatch => {
+                write!(f, "payload at tag offset does not match expected string")
+            }
+            PatchError::TooLong => {
+                write!(f, "new string exceeds 65_535-byte writeUTF limit")
+            }
+            PatchError::EncodeError(e) => write!(f, "encode failed: {e}"),
+            PatchError::InvalidTagOffset => {
+                write!(f, "tag offset out of bounds or not TC_STRING")
+            }
+            PatchError::NoIdentityText => write!(f, "identity label has no text to patch"),
+            PatchError::VerificationFailed => {
+                write!(f, "patched stream failed verification")
+            }
+        }
+    }
+}
+
+impl std::error::Error for PatchError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            PatchError::EncodeError(e) => Some(e),
+            _ => None,
+        }
+    }
+}
+
+impl From<DecodeError> for PatchError {
+    fn from(e: DecodeError) -> Self {
+        PatchError::EncodeError(e)
+    }
 }
 
 /// Patch a `.logic` file's student identity string in place.

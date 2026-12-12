@@ -289,7 +289,7 @@ impl PatcherView {
                                     .hover(|s| s.bg(theme.row_alt))
                                     .cursor_pointer()
                                     .on_click(cx.listener(|this, _, _, cx| {
-                                        this.start_extract_and_patch(cx)
+                                        ExtractTabView::start_extract_and_patch(this, cx)
                                     }))
                                     .child("Extract & Patch Assets…"),
                             )
@@ -367,7 +367,7 @@ impl PatcherView {
                                         // normal page; the hidden mode only
                                         // appears in a window where it was
                                         // unlocked.
-                                        open_about_window_for(this.accent_theme, false, window, cx);
+                                        open_about_window_for(this.accent_theme, window, cx);
                                         cx.notify();
                                     }))
                                     .child("About Logic Patcher"),

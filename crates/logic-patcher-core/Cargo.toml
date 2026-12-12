@@ -10,13 +10,15 @@ description = "Core library for patching .logic Java-serialized student identity
 
 [lints.rust]
 unsafe_code = "deny"
-missing_docs = "warn"
+missing_docs = "deny"
 # The one justified unsafe block (MoveFileExW) is scoped with an
 # inner attribute in fsio.rs; the crate otherwise inherits the
 # workspace unsafe_code = "deny".
 
+[lints.clippy]
+all = "deny"
+
 [dependencies]
-thiserror = "2"
 memchr = {version = "2", optional = true}
 rayon = {version = "1", optional = true}
 walkdir = "2"

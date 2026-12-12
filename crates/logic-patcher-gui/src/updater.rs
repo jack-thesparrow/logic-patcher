@@ -4,7 +4,6 @@
 //! and surfaces a download/release URL without performing privileged installs.
 
 use crate::state::UpdateStatus;
-use anyhow::{Context, Result};
 use serde::Deserialize;
 use std::time::Duration;
 
@@ -29,7 +28,40 @@ struct ReleaseAsset {
 pub fn check_for_updates(current_version: &str) -> UpdateStatus {
     match fetch_latest_release(current_version) {
         Ok(status) => status,
-        Err(err) => UpdateStatus::Failed(format!("{err:#}")),
+        Err(err) => UpdateStatus::Failed(format!("{err}")),
+    }
+}
+
+/// Why an update check failed. Display wording reproduces the previous
+/// anyhow context chains (context message, colon, source error).
+#[derive(Debug)]
+pub(crate) enum FetchError {
+    /// Querying the Releases API failed.
+    Query(ureq::Error),
+    /// Reading the response body failed.
+    Read(ureq::Error),
+    /// The response was not valid release JSON.
+    InvalidJson(serde_json::Error),
+}
+
+impl std::fmt::Display for FetchError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            FetchError::Query(e) => write!(f, "failed to query GitHub Releases: {e}"),
+            FetchError::Read(e) => {
+                write!(f, "failed to read GitHub Releases response: {e}")
+            }
+            FetchError::InvalidJson(e) => write!(f, "invalid GitHub Releases JSON: {e}"),
+        }
+    }
+}
+
+impl std::error::Error for FetchError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            FetchError::Query(e) | FetchError::Read(e) => Some(e),
+            FetchError::InvalidJson(e) => Some(e),
+        }
     }
 }
 
@@ -37,7 +69,7 @@ pub fn check_for_updates(current_version: &str) -> UpdateStatus {
 /// background thread (and the "checking" state) hanging forever.
 const CHECK_TIMEOUT: Duration = Duration::from_secs(10);
 
-fn fetch_latest_release(current_version: &str) -> Result<UpdateStatus> {
+fn fetch_latest_release(current_version: &str) -> Result<UpdateStatus, FetchError> {
     let user_agent = format!("logic-patcher-gui/{current_version}");
     let agent = ureq::Agent::new_with_config(
         ureq::Agent::config_builder()
@@ -49,10 +81,10 @@ fn fetch_latest_release(current_version: &str) -> Result<UpdateStatus> {
         .header("User-Agent", &user_agent)
         .header("Accept", "application/vnd.github+json")
         .call()
-        .context("failed to query GitHub Releases")?
+        .map_err(FetchError::Query)?
         .body_mut()
         .read_to_string()
-        .context("failed to read GitHub Releases response")?;
+        .map_err(FetchError::Read)?;
 
     evaluate_release_json(
         &body,
@@ -68,9 +100,8 @@ pub(crate) fn evaluate_release_json(
     current_version: &str,
     os: &str,
     arch: &str,
-) -> Result<UpdateStatus> {
-    let payload: ReleasePayload =
-        serde_json::from_str(json).context("invalid GitHub Releases JSON")?;
+) -> Result<UpdateStatus, FetchError> {
+    let payload: ReleasePayload = serde_json::from_str(json).map_err(FetchError::InvalidJson)?;
 
     if is_newer_version(&payload.tag_name, current_version) {
         let asset_url = select_platform_asset(&payload.assets, os, arch)

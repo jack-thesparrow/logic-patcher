@@ -109,21 +109,48 @@ impl ColorConfig {
     }
 }
 
-/// Exit codes for the CLI.
+/// Why argument validation failed (a usage error; `main.rs` maps it to
+/// exit code 2 and prints `error: {0}`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-#[repr(i32)]
-pub enum ExitCode {
-    Success = 0,
-    Error = 1,
-    Usage = 2,
-    NoFiles = 3,
+pub enum UsageError {
+    /// `--name` was missing or empty (patch command).
+    NameEmpty,
+    /// `--roll` was missing or empty (patch command).
+    RollEmpty,
+    /// Neither `--folder` nor `--files` was provided.
+    NoInput,
+    /// `--jobs` was 0.
+    InvalidJobs,
+    /// `--name is required` (defensive; `validate` reports it first).
+    NameRequired,
+    /// `--roll is required` (defensive; `validate` reports it first).
+    RollRequired,
+    /// Extract without name and not interactive.
+    ExtractNameRequired,
+    /// Extract without roll and not interactive.
+    ExtractRollRequired,
 }
 
-impl From<ExitCode> for i32 {
-    fn from(c: ExitCode) -> i32 {
-        c as i32
+impl std::fmt::Display for UsageError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            UsageError::NameEmpty => write!(f, "--name cannot be empty"),
+            UsageError::RollEmpty => write!(f, "--roll cannot be empty"),
+            UsageError::NoInput => write!(f, "either --folder or --files must be provided"),
+            UsageError::InvalidJobs => write!(f, "--jobs must be at least 1"),
+            UsageError::NameRequired => write!(f, "--name is required"),
+            UsageError::RollRequired => write!(f, "--roll is required"),
+            UsageError::ExtractNameRequired => {
+                write!(f, "--name is required when not in interactive mode")
+            }
+            UsageError::ExtractRollRequired => {
+                write!(f, "--roll is required when not in interactive mode")
+            }
+        }
     }
 }
+
+impl std::error::Error for UsageError {}
 
 /// CLI arguments for logic-patcher.
 #[derive(Debug, Parser)]
@@ -210,6 +237,12 @@ pub struct Args {
     #[arg(long)]
     pub dry_run: bool,
 
+    /// Only patch the first top-level identity label (mimics the
+    /// simulator's reuse on save). Default: patch every top-level
+    /// identity label so the file stays consistent however it is read.
+    #[arg(long = "first-only")]
+    pub first_only: bool,
+
     /// Output results as JSON.
     #[arg(long)]
     pub json: bool,
@@ -242,8 +275,9 @@ impl Args {
         !self.no_parallel
     }
 
-    /// Validate args and return exit code on error.
-    pub fn validate(&self) -> Result<(), ExitCode> {
+    /// Validate args. Pure: returns a typed [`UsageError`]; printing and
+    /// exit-code mapping are `main.rs`'s job.
+    pub fn validate(&self) -> Result<(), UsageError> {
         // If extract subcommand is used, validate extract-specific args
         if let Some(ref command) = self.command {
             match command {
@@ -256,12 +290,10 @@ impl Args {
                     // If not interactive, name and roll must be provided
                     if !interactive {
                         if name.as_deref().is_none_or(str::is_empty) {
-                            eprintln!("error: --name is required when not in interactive mode");
-                            return Err(ExitCode::Usage);
+                            return Err(UsageError::ExtractNameRequired);
                         }
                         if roll.as_deref().is_none_or(str::is_empty) {
-                            eprintln!("error: --roll is required when not in interactive mode");
-                            return Err(ExitCode::Usage);
+                            return Err(UsageError::ExtractRollRequired);
                         }
                     }
                     return Ok(());
@@ -274,20 +306,16 @@ impl Args {
 
         // Main command validation
         if self.name.as_deref().is_none_or(str::is_empty) {
-            eprintln!("error: --name cannot be empty");
-            return Err(ExitCode::Usage);
+            return Err(UsageError::NameEmpty);
         }
         if self.roll.as_deref().is_none_or(str::is_empty) {
-            eprintln!("error: --roll cannot be empty");
-            return Err(ExitCode::Usage);
+            return Err(UsageError::RollEmpty);
         }
         if self.folder.is_none() && self.files.is_empty() {
-            eprintln!("error: either --folder or --files must be provided");
-            return Err(ExitCode::Usage);
+            return Err(UsageError::NoInput);
         }
         if self.jobs == 0 {
-            eprintln!("error: --jobs must be at least 1");
-            return Err(ExitCode::Usage);
+            return Err(UsageError::InvalidJobs);
         }
         Ok(())
     }
@@ -320,6 +348,7 @@ mod tests {
             quiet: false,
             verbose: false,
             preserve_structure: false,
+            first_only: false,
             post_hook: None,
         };
         assert!(args.validate().is_ok());
@@ -348,9 +377,10 @@ mod tests {
             quiet: false,
             verbose: false,
             preserve_structure: false,
+            first_only: false,
             post_hook: None,
         };
-        assert_eq!(args.validate(), Err(ExitCode::Usage));
+        assert_eq!(args.validate(), Err(UsageError::NameEmpty));
     }
 
     #[test]
@@ -376,9 +406,10 @@ mod tests {
             quiet: false,
             verbose: false,
             preserve_structure: false,
+            first_only: false,
             post_hook: None,
         };
-        assert_eq!(args.validate(), Err(ExitCode::Usage));
+        assert_eq!(args.validate(), Err(UsageError::NoInput));
     }
 
     #[test]
@@ -404,6 +435,7 @@ mod tests {
             quiet: false,
             verbose: false,
             preserve_structure: false,
+            first_only: false,
             post_hook: None,
         };
         assert!(args.recursive());
