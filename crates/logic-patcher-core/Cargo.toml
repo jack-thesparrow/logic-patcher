@@ -15,6 +15,9 @@ missing_docs = "deny"
 # inner attribute in fsio.rs; the crate otherwise inherits the
 # workspace unsafe_code = "deny".
 
+[lints.clippy]
+all = "deny"
+
 [dependencies]
 memchr = {version = "2", optional = true}
 rayon = {version = "1", optional = true}
