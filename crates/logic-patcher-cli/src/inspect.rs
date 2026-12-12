@@ -20,6 +20,15 @@ pub fn inspect(path: &Path, json: bool) -> Result<()> {
         println!("TC_STRING offset: {}", result.tag_offset);
         println!("Payload offset: {}", result.payload_offset);
         println!("MUTF-8 payload bytes: {}", result.payload_len);
+        if result.identity_labels != 1 {
+            println!("Identity labels: {}", result.identity_labels);
+        }
+        if result.nested_identity_labels > 0 {
+            println!(
+                "Nested identity labels (not patched): {}",
+                result.nested_identity_labels
+            );
+        }
     }
     Ok(())
 }

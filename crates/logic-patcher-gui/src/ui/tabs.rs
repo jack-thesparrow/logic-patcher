@@ -418,6 +418,14 @@ impl PatcherView {
                                 |s| s.options.dry_run = !s.options.dry_run,
                             ))
                             .child(self.render_checkbox(
+                                "First label only",
+                                "opt-first-only",
+                                opts.first_only,
+                                theme,
+                                cx,
+                                |s| s.options.first_only = !s.options.first_only,
+                            ))
+                            .child(self.render_checkbox(
                                 "In-place (.bak)",
                                 "opt-in-place",
                                 opts.in_place,

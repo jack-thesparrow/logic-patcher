@@ -5,7 +5,7 @@
 
 use crate::error::{Error, Result};
 use crate::event::Event;
-use crate::format::{patch, read_student_identity};
+use crate::format::{find_identity_labels, patch, patch_semantic, read_student_identity};
 use crate::fsio::{atomic_write, read_binary};
 use crate::identity::StudentIdentity;
 use crate::naming::unique_destinations;
@@ -97,11 +97,21 @@ pub struct Pipeline {
     on_event: Option<Box<dyn Fn(Event) + Send + Sync>>,
     parallel: bool,
     dry_run: bool,
+    first_only: bool,
     preserve_structure: bool,
     source_root: Option<PathBuf>,
     workers: Option<usize>,
     cancel: CancelToken,
     in_place: InPlaceConfig,
+}
+
+/// Outcome of one file’s patch attempt, before any writing.
+enum PatchAttempt {
+    /// Patched bytes, top-level labels rewritten, nested labels present.
+    Patched(Vec<u8>, usize, usize),
+    AlreadyCurrent,
+    Skip(SkipReason),
+    Failed(String),
 }
 
 impl Pipeline {
@@ -114,6 +124,7 @@ impl Pipeline {
             on_event: None,
             parallel: false,
             dry_run: false,
+            first_only: false,
             preserve_structure: false,
             source_root: None,
             workers: None,
@@ -162,6 +173,14 @@ impl Pipeline {
         self
     }
 
+    /// Only patch the first top-level identity label (mimicking the
+    /// simulator’s Save reuse). Default behaviour patches every top-level
+    /// identity label so the file is consistent whichever one is read.
+    pub fn with_first_only(mut self, first_only: bool) -> Self {
+        self.first_only = first_only;
+        self
+    }
+
     /// Set the number of workers used when parallel processing is enabled.
     pub fn with_workers(mut self, workers: usize) -> Self {
         self.workers = Some(workers.max(1));
@@ -172,6 +191,69 @@ impl Pipeline {
     pub fn with_cancellation(mut self, cancel: CancelToken) -> Self {
         self.cancel = cancel;
         self
+    }
+
+    /// Semantic-first patch attempt (phased layering): the semantic parser
+    /// is authoritative when it fully parses the stream; the anchor scan
+    /// is the fallback for streams it does not implement (and for the
+    /// synthetic anchor-only fixtures used in tests).
+    fn attempt_patch(&self, data: &[u8], new_raw: &str) -> PatchAttempt {
+        match find_identity_labels(data) {
+            Ok(scan) if !scan.labels.is_empty() => {
+                let selected_current: Vec<bool> = if self.first_only {
+                    vec![scan.first_text() == Some(new_raw)]
+                } else {
+                    scan.labels
+                        .iter()
+                        .map(|l| l.text.as_deref() == Some(new_raw))
+                        .collect()
+                };
+                if selected_current.iter().all(|&c| c) {
+                    return PatchAttempt::AlreadyCurrent;
+                }
+                let any_empty = if self.first_only {
+                    scan.first_text().is_none()
+                } else {
+                    scan.labels.iter().any(|l| l.text.is_none())
+                };
+                if any_empty {
+                    return PatchAttempt::Skip(SkipReason::Other(
+                        "identity label has empty text".into(),
+                    ));
+                }
+                match patch_semantic(data, &scan, new_raw, self.first_only) {
+                    Ok(bytes) => {
+                        let patched = if self.first_only {
+                            1
+                        } else {
+                            scan.labels.len()
+                        };
+                        PatchAttempt::Patched(bytes, patched, scan.nested_texts.len())
+                    }
+                    Err(e) => PatchAttempt::Failed(e.to_string()),
+                }
+            }
+            Ok(_) => PatchAttempt::Skip(SkipReason::Other("no identity label found".into())),
+            Err(_) => match read_student_identity(data) {
+                Ok(parsed) => {
+                    if parsed.raw == new_raw {
+                        PatchAttempt::AlreadyCurrent
+                    } else {
+                        match patch(data, parsed.tag_offset, &parsed.raw, new_raw) {
+                            Ok(bytes) => PatchAttempt::Patched(bytes, 1, 0),
+                            Err(e) => PatchAttempt::Failed(e.to_string()),
+                        }
+                    }
+                }
+                Err(error) => {
+                    let reason = match &error {
+                        crate::format::ParseError::AnchorNotFound => SkipReason::AnchorNotFound,
+                        _ => SkipReason::Other(format!("not patched: {error}")),
+                    };
+                    PatchAttempt::Skip(reason)
+                }
+            },
+        }
     }
 
     /// Emit an event if a handler is registered.
@@ -236,6 +318,9 @@ impl Pipeline {
             let workers = self.workers.unwrap_or_else(default_workers);
             rayon::ThreadPoolBuilder::new()
                 .num_threads(workers)
+                // The semantic parser recurses over nested circuits; give
+                // workers comfortably more stack than rayon’s default.
+                .stack_size(8 * 1024 * 1024)
                 .build()
                 .map_err(PipelineError::from)?
                 .install(|| {
@@ -348,9 +433,26 @@ impl Pipeline {
             bytes_total: file_size,
         });
 
-        let parsed = match read_student_identity(&data) {
-            Ok(parsed) => parsed,
-            Err(error) => {
+        let new_raw = self.new_identity.to_string();
+        let (patched, patched_labels, nested_labels) = match self.attempt_patch(&data, &new_raw) {
+            PatchAttempt::Patched(bytes, patched_labels, nested_labels) => {
+                (bytes, patched_labels, nested_labels)
+            }
+            PatchAttempt::AlreadyCurrent => {
+                // Mirror unchanged like the skipped path below, so a fresh
+                // output directory still receives a complete copy.
+                if let Err(copy_error) = self.copy_unchanged(src, dst, &data) {
+                    return FileOutcome::Failed {
+                        source: src.to_path_buf(),
+                        error: copy_error.to_string(),
+                    };
+                }
+                return FileOutcome::AlreadyCurrent {
+                    source: src.to_path_buf(),
+                    destination: dst.to_path_buf(),
+                };
+            }
+            PatchAttempt::Skip(reason) => {
                 // Mirror the file unchanged into the output so the output
                 // folder stays a complete copy of the inputs; the source
                 // itself is never touched.
@@ -360,39 +462,15 @@ impl Pipeline {
                         error: copy_error.to_string(),
                     };
                 }
-                let reason = match &error {
-                    crate::format::ParseError::AnchorNotFound => SkipReason::AnchorNotFound,
-                    _ => SkipReason::Other(format!("not patched: {error}")),
-                };
                 return FileOutcome::Skipped {
                     source: src.to_path_buf(),
                     reason,
                 };
             }
-        };
-
-        let new_raw = self.new_identity.to_string();
-        if parsed.raw == new_raw {
-            // Already current: mirror unchanged like the skipped path above,
-            // so a fresh output directory still receives a complete copy.
-            if let Err(copy_error) = self.copy_unchanged(src, dst, &data) {
+            PatchAttempt::Failed(error) => {
                 return FileOutcome::Failed {
                     source: src.to_path_buf(),
-                    error: copy_error.to_string(),
-                };
-            }
-            return FileOutcome::AlreadyCurrent {
-                source: src.to_path_buf(),
-                destination: dst.to_path_buf(),
-            };
-        }
-
-        let patched = match patch(&data, parsed.tag_offset, &parsed.raw, &new_raw) {
-            Ok(patched) => patched,
-            Err(error) => {
-                return FileOutcome::Failed {
-                    source: src.to_path_buf(),
-                    error: error.to_string(),
+                    error,
                 };
             }
         };
@@ -452,6 +530,14 @@ impl Pipeline {
                 path: src.to_path_buf(),
                 bytes_read: file_size,
                 bytes_total: file_size,
+            });
+        }
+
+        if patched_labels != 1 || nested_labels > 0 {
+            self.emit(Event::IdentityLabels {
+                path: src.to_path_buf(),
+                patched_labels,
+                nested_labels,
             });
         }
 

@@ -1,0 +1,4 @@
+# The simulator jar is not owned by this project and is not redistributed
+# by this repo. scripts/verify-simulator-load.sh expects it at this path
+# locally; keep it untracked.
+/coldvl64Linux.jar

@@ -210,6 +210,12 @@ pub struct Args {
     #[arg(long)]
     pub dry_run: bool,
 
+    /// Only patch the first top-level identity label (mimics the
+    /// simulator's reuse on save). Default: patch every top-level
+    /// identity label so the file stays consistent however it is read.
+    #[arg(long = "first-only")]
+    pub first_only: bool,
+
     /// Output results as JSON.
     #[arg(long)]
     pub json: bool,
@@ -320,6 +326,7 @@ mod tests {
             quiet: false,
             verbose: false,
             preserve_structure: false,
+            first_only: false,
             post_hook: None,
         };
         assert!(args.validate().is_ok());
@@ -348,6 +355,7 @@ mod tests {
             quiet: false,
             verbose: false,
             preserve_structure: false,
+            first_only: false,
             post_hook: None,
         };
         assert_eq!(args.validate(), Err(ExitCode::Usage));
@@ -376,6 +384,7 @@ mod tests {
             quiet: false,
             verbose: false,
             preserve_structure: false,
+            first_only: false,
             post_hook: None,
         };
         assert_eq!(args.validate(), Err(ExitCode::Usage));
@@ -404,6 +413,7 @@ mod tests {
             quiet: false,
             verbose: false,
             preserve_structure: false,
+            first_only: false,
             post_hook: None,
         };
         assert!(args.recursive());

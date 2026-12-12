@@ -108,6 +108,40 @@ pub fn encode_checked(s: &str) -> Option<Vec<u8>> {
     Some(out)
 }
 
+/// Encode a string as MUTF-8 without the 65,535-byte `writeUTF` limit.
+///
+/// This is for `TC_LONGSTRING` tokens, whose 8-byte length prefix has no
+/// such cap. Callers that emit `TC_STRING` must check [`byte_len`] first
+/// (see `encode_checked`).
+#[must_use]
+pub fn encode_unbounded(s: &str) -> Vec<u8> {
+    let mut out = Vec::new();
+    for ch in s.chars() {
+        let cp = ch as u32;
+        match cp {
+            0 => out.extend_from_slice(&[0xC0, 0x80]),
+            cp if cp < 0x80 => out.push(cp as u8),
+            cp if cp < 0x800 => {
+                out.push(0xC0 | (cp >> 6) as u8);
+                out.push(0x80 | (cp & 0x3F) as u8);
+            }
+            cp if cp < 0x10000 => {
+                out.push(0xE0 | (cp >> 12) as u8);
+                out.push(0x80 | ((cp >> 6) & 0x3F) as u8);
+                out.push(0x80 | (cp & 0x3F) as u8);
+            }
+            _ => {
+                let v = cp - 0x1_0000;
+                let hi = 0xD800 + (v >> 10) as u16;
+                let lo = 0xDC00 + (v & 0x3FF) as u16;
+                push_three(&mut out, hi as u32);
+                push_three(&mut out, lo as u32);
+            }
+        }
+    }
+    out
+}
+
 fn push_three(out: &mut Vec<u8>, cp: u32) {
     out.push(0xE0 | (cp >> 12) as u8);
     out.push(0x80 | ((cp >> 6) & 0x3F) as u8);

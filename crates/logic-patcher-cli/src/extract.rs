@@ -24,6 +24,7 @@ pub fn run_extract(config: ExtractConfigCli) -> Result<logic_patcher_core::app::
             parallel: true,
             workers: None,
             dry_run: config.dry_run,
+            first_only: false,
             preserve_structure: true,
             in_place: false,
             backup_dir: None,

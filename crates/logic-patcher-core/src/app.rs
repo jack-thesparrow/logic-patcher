@@ -6,7 +6,7 @@
 
 use crate::{
     CancelToken, Event, FileOutcome, FolderConfig, Pipeline, Source, StudentIdentity, Summary,
-    default_workers, is_logic_file, read_binary, read_student_identity,
+    default_workers, find_identity_labels, is_logic_file, read_binary, read_student_identity,
 };
 use include_dir::{Dir, include_dir};
 use std::fs;
@@ -54,6 +54,9 @@ pub struct PatchOptions {
     pub workers: Option<usize>,
     /// Simulate without writing output files.
     pub dry_run: bool,
+    /// Only patch the first top-level identity label (simulator semantics).
+    /// Default: patch every top-level identity label for consistency.
+    pub first_only: bool,
     /// Preserve directory structure when using folder source.
     pub preserve_structure: bool,
     /// Modify files in-place with backups.
@@ -122,6 +125,10 @@ pub struct InspectResult {
     pub payload_len: usize,
     /// Raw decoded identity string (name and roll concatenated).
     pub identity: String,
+    /// Number of top-level identity labels in the file.
+    pub identity_labels: usize,
+    /// Number of nested (non-identity) `LogicLabelId`s in the file.
+    pub nested_identity_labels: usize,
 }
 
 /// Configuration for verify operation.
@@ -155,6 +162,7 @@ pub fn run_patch(config: PatchConfig) -> Result<PatchResult, AppError> {
         .with_parallel(config.options.parallel)
         .with_workers(config.options.workers.unwrap_or_else(default_workers))
         .with_dry_run(config.options.dry_run)
+        .with_first_only(config.options.first_only)
         .with_preserve_structure(config.options.preserve_structure, source_root)
         .with_in_place(
             config.options.in_place,
@@ -227,19 +235,56 @@ pub fn run_extract(config: ExtractConfig) -> Result<ExtractResult, AppError> {
     })
 }
 
+/// Primary identity reading shared by inspect/verify: semantic
+/// (first top-level `LogicLabelId`, matching the simulator’s Save scan)
+/// with the anchor scan as fallback. Returns
+/// `(raw, tag_offset, payload_offset, payload_len, top_level_labels, nested_labels)`.
+fn primary_identity(data: &[u8]) -> Result<(String, usize, usize, usize, usize, usize), AppError> {
+    if let Ok(scan) = find_identity_labels(data)
+        && let Some(label) = scan.labels.first()
+    {
+        let nested = scan.nested_texts.len();
+        return Ok(match label.span {
+            Some((start, end)) => {
+                let header = if label.long_form { 9 } else { 3 };
+                (
+                    label.text.clone().unwrap_or_default(),
+                    start,
+                    start + header,
+                    end - (start + header),
+                    scan.labels.len(),
+                    nested,
+                )
+            }
+            None => (String::new(), 0, 0, 0, scan.labels.len(), nested),
+        });
+    }
+    let parsed = read_student_identity(data).map_err(|e| AppError::Parse(e.to_string()))?;
+    Ok((
+        parsed.raw,
+        parsed.tag_offset,
+        parsed.payload_start,
+        parsed.payload_len,
+        1,
+        0,
+    ))
+}
+
 /// Inspect a .logic file and return its student identity.
 pub fn inspect(config: InspectConfig) -> Result<InspectResult, AppError> {
     ensure_logic_file(&config.file)?;
 
     let data = read_binary(&config.file).map_err(|e| AppError::Io(std::io::Error::other(e)))?;
-    let parsed = read_student_identity(&data).map_err(|e| AppError::Parse(e.to_string()))?;
+    let (raw, tag_offset, payload_offset, payload_len, top, nested) = primary_identity(&data)?;
 
     let result = InspectResult {
         path: config.file,
-        tag_offset: parsed.tag_offset,
-        payload_offset: parsed.payload_start,
-        payload_len: parsed.payload_len,
-        identity: parsed.raw,
+        tag_offset,
+        payload_offset,
+        payload_len,
+        identity: raw,
+        identity_labels: top,
+        nested_identity_labels: nested,
     };
 
     // The library returns data and never prints; frontends render the result.
@@ -254,14 +299,14 @@ pub fn verify(config: VerifyConfig) -> Result<(), AppError> {
     expected.validate().map_err(crate::Error::from)?;
 
     let data = read_binary(&config.file).map_err(|e| AppError::Io(std::io::Error::other(e)))?;
-    let parsed = read_student_identity(&data).map_err(|e| AppError::Parse(e.to_string()))?;
+    let (raw, _, _, _, _, _) = primary_identity(&data)?;
 
-    if parsed.raw == expected.to_string() {
+    if raw == expected.to_string() {
         Ok(())
     } else {
         Err(AppError::Mismatch {
             expected: expected.to_string(),
-            actual: parsed.raw,
+            actual: raw,
             path: config.file,
         })
     }
@@ -395,6 +440,7 @@ fn build_pipeline(config: &PatchConfig) -> Result<Pipeline, AppError> {
             .with_parallel(config.options.parallel)
             .with_workers(config.options.workers.unwrap_or_else(default_workers))
             .with_dry_run(config.options.dry_run)
+            .with_first_only(config.options.first_only)
             .with_preserve_structure(config.options.preserve_structure, source_root)
             .with_in_place(
                 config.options.in_place,

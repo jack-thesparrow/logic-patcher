@@ -75,6 +75,7 @@ pub fn run(args: &crate::args::Args) -> Result<Summary, ExitCode> {
             parallel: args.parallel(),
             workers: Some(args.jobs),
             dry_run: args.dry_run,
+            first_only: args.first_only,
             preserve_structure: args.preserve_structure,
             in_place: args.in_place,
             backup_dir: args.backup_dir.clone(),
@@ -204,6 +205,16 @@ fn event_to_json(event: Event) -> serde_json::Value {
                 "roll": identity.roll
             })
         }
+        Event::IdentityLabels {
+            path,
+            patched_labels,
+            nested_labels,
+        } => serde_json::json!({
+            "type": "identity_labels",
+            "path": path,
+            "patched_labels": patched_labels,
+            "nested_labels": nested_labels
+        }),
         Event::FileSkipped { path, reason } => serde_json::json!({
             "type": "file_skipped",
             "path": path,
@@ -232,7 +243,7 @@ fn format_event(event: &Event) -> String {
     let line = event.as_log_line();
     match event {
         Event::FilePatched { .. } => format!("{}", line.green()),
-        Event::FileSkipped { .. } => format!("{}", line.yellow()),
+        Event::FileSkipped { .. } | Event::IdentityLabels { .. } => format!("{}", line.yellow()),
         Event::FileError { .. } => format!("{}", line.red()),
         Event::Started { .. } | Event::Progress { .. } | Event::Finished { .. } => {
             format!("{}", line.blue())

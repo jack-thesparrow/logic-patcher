@@ -36,6 +36,19 @@ pub enum Event {
         identity: StudentIdentity,
     },
 
+    /// A patched file whose identity-label structure is worth reporting:
+    /// more than one (or, under `--first-only`, fewer than all) top-level
+    /// identity labels were rewritten, and/or nested `LogicLabelId`s were
+    /// left unchanged. Only emitted in those cases.
+    IdentityLabels {
+        /// File that was patched.
+        path: PathBuf,
+        /// Top-level identity labels rewritten.
+        patched_labels: usize,
+        /// Nested identity labels left unchanged.
+        nested_labels: usize,
+    },
+
     /// Skipped a file (with reason).
     FileSkipped {
         /// File that was skipped.
@@ -95,6 +108,16 @@ impl Event {
                     identity.roll
                 )
             }
+            Event::IdentityLabels {
+                path,
+                patched_labels,
+                nested_labels,
+            } => format!(
+                "[!] {} ({} identity label(s) patched, {} nested left unchanged)",
+                path.display(),
+                patched_labels,
+                nested_labels
+            ),
             Event::FileSkipped { path, reason } => format!("[--] {} ({})", path.display(), reason),
             Event::FileError { path, error } => format!("[!!] {} ({})", path.display(), error),
             Event::Progress { completed, total } => {

@@ -3,9 +3,9 @@
 //! Kept independent of `gpui` so all state transitions, path filtering,
 //! normalization, and event handling can be unit-tested without a GPU window.
 
+use logic_patcher_core::app::{InspectConfig, inspect as inspect_identity};
 use logic_patcher_core::{
-    CancelToken, Event, FolderConfig, Source, StudentIdentity, is_logic_file, read_binary,
-    read_student_identity,
+    CancelToken, Event, FolderConfig, Source, StudentIdentity, is_logic_file,
 };
 use std::path::{Path, PathBuf};
 
@@ -55,6 +55,7 @@ pub struct PatchOptions {
     pub follow_symlinks: bool,
     pub preserve_structure: bool,
     pub dry_run: bool,
+    pub first_only: bool,
     pub in_place: bool,
     pub parallel: bool,
     pub jobs: usize,
@@ -70,6 +71,7 @@ impl Default for PatchOptions {
             follow_symlinks: false,
             preserve_structure: true,
             dry_run: false,
+            first_only: false,
             in_place: false,
             parallel: true,
             jobs,
@@ -338,6 +340,12 @@ impl PatcherState {
                     text: event.as_log_line(),
                 });
             }
+            Event::IdentityLabels { .. } => {
+                self.logs.push(LogEntry {
+                    kind: LogKind::Skipped,
+                    text: event.as_log_line(),
+                });
+            }
             Event::FileError { .. } => {
                 self.logs.push(LogEntry {
                     kind: LogKind::Error,
@@ -398,25 +406,43 @@ impl PatcherState {
             self.set_status(StatusKind::InvalidFile, "Inspect failed: not a .logic file");
             return;
         }
-        match read_binary(path).and_then(|data| Ok(read_student_identity(&data)?)) {
-            Ok(parsed) => {
+        match inspect_identity(InspectConfig {
+            file: path.to_path_buf(),
+            json: false,
+        }) {
+            Ok(result) => {
                 self.logs.push(LogEntry {
                     kind: LogKind::Ok,
-                    text: format!("[OK] Identity       : {}", parsed.raw),
+                    text: format!("[OK] Identity       : {}", result.identity),
                 });
                 self.logs.push(LogEntry {
                     kind: LogKind::Info,
-                    text: format!("     TC_STRING off  : {}", parsed.tag_offset),
+                    text: format!("     TC_STRING off  : {}", result.tag_offset),
                 });
                 self.logs.push(LogEntry {
                     kind: LogKind::Info,
-                    text: format!("     Payload offset : {}", parsed.payload_start),
+                    text: format!("     Payload offset : {}", result.payload_offset),
                 });
                 self.logs.push(LogEntry {
                     kind: LogKind::Info,
-                    text: format!("     MUTF-8 bytes   : {}", parsed.payload_len),
+                    text: format!("     MUTF-8 bytes   : {}", result.payload_len),
                 });
-                self.set_status(StatusKind::Info, format!("Inspected: {}", parsed.raw));
+                if result.identity_labels != 1 {
+                    self.logs.push(LogEntry {
+                        kind: LogKind::Info,
+                        text: format!("     Identity labels: {}", result.identity_labels),
+                    });
+                }
+                if result.nested_identity_labels > 0 {
+                    self.logs.push(LogEntry {
+                        kind: LogKind::Info,
+                        text: format!(
+                            "     Nested labels  : {} (not patched)",
+                            result.nested_identity_labels
+                        ),
+                    });
+                }
+                self.set_status(StatusKind::Info, format!("Inspected: {}", result.identity));
             }
             Err(err) => {
                 self.logs.push(LogEntry {
@@ -466,13 +492,16 @@ impl PatcherState {
             kind: LogKind::Header,
             text: format!("── Verify: {}", path.display()),
         });
-        match read_binary(path).and_then(|data| Ok(read_student_identity(&data)?)) {
-            Ok(parsed) => {
+        match inspect_identity(InspectConfig {
+            file: path.to_path_buf(),
+            json: false,
+        }) {
+            Ok(result) => {
                 let expected_raw = expected.to_string();
-                if parsed.raw == expected_raw {
+                if result.identity == expected_raw {
                     self.logs.push(LogEntry {
                         kind: LogKind::Ok,
-                        text: format!("[OK] Verified: {}", parsed.raw),
+                        text: format!("[OK] Verified: {}", result.identity),
                     });
                     self.set_status(
                         StatusKind::Verified,
@@ -483,7 +512,7 @@ impl PatcherState {
                         kind: LogKind::Error,
                         text: format!(
                             "ERROR: mismatch — expected {:?}, found {:?}",
-                            expected_raw, parsed.raw
+                            expected_raw, result.identity
                         ),
                     });
                     self.set_status(StatusKind::Error, "Verify failed: identity mismatch");

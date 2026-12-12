@@ -26,6 +26,16 @@ pub enum PatchError {
     /// The tag offset is out of bounds or does not point to a TC_STRING.
     #[error("tag offset out of bounds or not TC_STRING")]
     InvalidTagOffset,
+
+    /// Semantic patching only: a selected identity label has no string
+    /// payload to rewrite (its `text` field is null).
+    #[error("identity label has no text to patch")]
+    NoIdentityText,
+
+    /// Semantic patching only: the patched stream failed re-parse
+    /// verification, so it was not returned.
+    #[error("patched stream failed verification")]
+    VerificationFailed,
 }
 
 /// Patch a `.logic` file's student identity string in place.
