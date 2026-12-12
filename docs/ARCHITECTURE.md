@@ -20,39 +20,33 @@ core on a background thread and renders the `Event` stream it gets back
 
 ## The `.logic` format (as used here)
 
-A `.logic` file is a Java Object Serialization stream. Buried in it is a
-class descriptor for the identity field, followed by a `TC_STRING`
-holding the student identity. The relevant byte layout is:
+A `.logic` file is a Java Object Serialization stream whose root object
+is a `LogicDiagram`. The simulator has no identity *field*: on first save
+it appends a `LogicLabelId` component holding `"{name} {roll}"` in its
+`text` field, and on later saves it reuses the first top-level
+`LogicLabelId` child's text. `docs/FORMAT.md` describes the implemented
+stream grammar, handle allocation, and the simulator's save/load flow
+(verified against the shipped bytecode).
 
-```
-... stream bytes ...
-73 71 00 7E 00 1F FF FF FF FF FF FF FF FF   <- 14-byte anchor prefix
-70 70 70 70 70 70                           <- TC_NULL padding (exactly 6)
-74                                           <- TC_STRING tag
-LL LL                                        <- 2-byte big-endian payload length
-** payload (modified UTF-8) **              <- the identity string
-... rest of stream, untouched ...
-```
+Locating the identity is therefore **semantic first** (`format::semantic`):
+the parser walks objects, class descriptors, fields, and handles,
+rebuilds the graph, and returns the root diagram's direct `LogicLabelId`
+children in order — handling `TC_STRING`, `TC_LONGSTRING`, `TC_NULL`, and
+shared `TC_REFERENCE` texts. Nested labels (inside a `Circuit`) are
+reported but never patched, because the simulator does not read them as
+identity. Patching splices only the selected labels' string-definition
+tokens (`patch all` by default, `--first-only` to mimic the simulator's
+first-label reuse), then re-parses the output and verifies the selected
+labels before anything is written.
 
-The anchor prefix is:
-
-| Bytes | Meaning |
-|---|---|
-| `73` | `TC_OBJECT` |
-| `71` | `TC_REFERENCE`, followed by a 4-byte handle |
-| `00 7E 00 1F` | the reference handle |
-| `FF ×8` | trailing bytes of the marker as written by the simulator |
-
-The scanner treats the 14-byte prefix as an opaque byte pattern recorded
-from simulator output; only its exact bytes matter for matching.
-
-Locating the identity is a strict two-part scan (`format::anchor`): the
-20-byte strict anchor (14-byte prefix + exactly 6 `TC_NULL` padding
-bytes, matching simulator output) is found with a `memchr` substring
-search, and the byte immediately after it must be the `TC_STRING` tag
-(`0x74`) — checked explicitly, since the anchor pattern itself ends
-before the tag. A file without a valid anchor is skipped, never guessed
-at. There is at most one identity string per file.
+The older **anchor scan** (`format::anchor`) is retained as the fallback
+for streams the semantic parser does not implement: a strict 20-byte
+byte pattern (14-byte prefix + exactly 6 `TC_NULL` padding bytes,
+matching simulator output) followed by a validated `TC_STRING` tag. A
+fully parsed stream with no top-level identity label is a definitive
+skip — the anchor is not consulted, so a nested label can never be
+mistaken for the identity. Anything unrecognized is skipped, never
+guessed at.
 
 The identity payload is the string `"{name} {roll}"` — name and roll
 number joined by a single space (`StudentIdentity`'s `Display`).
@@ -103,19 +97,25 @@ could "successfully" patch a file Java then refuses to open.
 
 ## Patch algorithm
 
-For each candidate file (`format::patch`):
+For each candidate file, the pipeline tries the semantic path first
+(`format::semantic`), then the anchor path (`format::patch`) as fallback:
 
-1. Scan for the anchor; validate the tag byte and that
-   `payload_start + payload_len ≤ file_len` and `payload_len ≤ 65 535`.
-2. Decode the existing payload. If it doesn't decode, or doesn't match
-   the identity the caller expected to replace, the patch for that file
-   aborts with a typed error — the file is reported, not forced.
-3. Encode the new identity (`encode_checked`; `None` → `TooLong`).
-4. Splice: rebuild the buffer with the new 2-byte big-endian length and
-   payload substituted in place. Every byte outside the length+payload
-   span is copied verbatim.
+1. **Semantic:** parse the stream; collect the root diagram's top-level
+   `LogicLabelId` texts (resolving shared references). Select all of them,
+   or only the first under `--first-only`. Splice each selected label's
+   string-definition token (`TC_STRING`/`TC_LONGSTRING`) with the encoded
+   new identity, then re-parse and verify before writing. No labels, or a
+   selected label with null text, is a skip with a specific reason.
+2. **Anchor fallback:** scan for the strict anchor; validate the tag byte
+   and that `payload_start + payload_len ≤ file_len` and
+   `payload_len ≤ 65 535`. Decode the existing payload; on mismatch the
+   patch for that file aborts with a typed error — reported, not forced.
+   Encode with `encode_checked` (`None` → `TooLong`) and splice the
+   length+payload span in place.
 
-Nothing else in the stream is interpreted or rewritten.
+In both paths every byte outside the replaced string spans is copied
+verbatim, and handles are never renumbered (no objects are added or
+removed). Nothing else in the stream is interpreted or rewritten.
 
 ## Pipeline
 
